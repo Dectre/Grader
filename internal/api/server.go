@@ -2,8 +2,11 @@ package api
 
 import (
 	"embed"
+	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -139,17 +142,47 @@ func (s *Server) handleGetStudent(c *gin.Context) {
 
 func (s *Server) handleSubmit(c *gin.Context) {
 	id := c.Param("id")
-	var body struct {
-		Grades       map[string]interface{} `json:"grades"`
-		Comments     string                 `json:"comments"`
-		NotSubmitted bool                   `json:"not_submitted"`
-	}
-	if err := c.BindJSON(&body); err != nil {
-		c.JSON(400, gin.H{"error": "Bad Request"})
+	student := s.findStudent(id)
+	if student == nil {
+		c.JSON(404, gin.H{"error": "Unknown student"})
 		return
 	}
-	total := s.calculateTotal(body.Grades)
-	if err := s.dm.SaveGrade(id, body.Grades, total, body.Comments, body.NotSubmitted); err != nil {
+	var body struct {
+		Grades       map[string]any `json:"grades"`
+		Comments     *string        `json:"comments"`
+		NotSubmitted *bool          `json:"not_submitted"`
+	}
+	if !decodeChange(c, &body) {
+		return
+	}
+	if body.Grades == nil {
+		c.JSON(422, gin.H{"error": "Expected a grades object"})
+		return
+	}
+	absent := student.NotSubmitted
+	if body.NotSubmitted != nil {
+		absent = *body.NotSubmitted
+	}
+	limits := make(map[string]float64, len(s.dm.Questions))
+	for i, q := range s.dm.Questions {
+		limits[q] = s.dm.MaxGrades[i]
+	}
+	for q, v := range body.Grades {
+		limit, known := limits[q]
+		if !known {
+			c.JSON(422, gin.H{"error": "Unknown question: " + q})
+			return
+		}
+		if v == "" {
+			continue
+		}
+		grade, ok := v.(float64)
+		if !ok || math.IsNaN(grade) || math.IsInf(grade, 0) || grade < 0 || grade > limit || absent {
+			c.JSON(422, gin.H{"error": fmt.Sprintf("Invalid grade for %s. Use a number from 0 to %g, or leave blank for absence.", q, limit)})
+			return
+		}
+	}
+	if err := s.dm.SaveGrade(id, body.Grades, body.Comments, body.NotSubmitted); err != nil {
 		c.JSON(500, gin.H{"error": "Could not save grades. Check output folder and retry."})
 		return
 	}
@@ -161,31 +194,34 @@ func (s *Server) handleSubmit(c *gin.Context) {
 	c.JSON(200, result)
 }
 
-func (s *Server) calculateTotal(grades map[string]interface{}) float64 {
-	total := 0.0
-	for _, v := range grades {
-		switch val := v.(type) {
-		case float64:
-			total += val
-		case string:
-			if f, err := strconv.ParseFloat(val, 64); err == nil {
-				total += f
-			}
-		}
+func decodeChange(c *gin.Context, dst any) bool {
+	reader := http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+	decoder := json.NewDecoder(reader)
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(dst) != nil || decoder.Decode(new(any)) != io.EOF {
+		c.JSON(400, gin.H{"error": "Expected one valid JSON object up to 1 MiB"})
+		return false
 	}
-	return total
+	return true
 }
 
 func (s *Server) handleFlag(c *gin.Context) {
 	id := c.Param("id")
-	var body struct {
-		Flagged bool `json:"flagged"`
-	}
-	if err := c.BindJSON(&body); err != nil {
-		c.JSON(400, gin.H{"error": "Bad Request"})
+	if s.findStudent(id) == nil {
+		c.JSON(404, gin.H{"error": "Unknown student"})
 		return
 	}
-	if err := s.dm.SetFlag(id, body.Flagged); err != nil {
+	var body struct {
+		Flagged *bool `json:"flagged"`
+	}
+	if !decodeChange(c, &body) {
+		return
+	}
+	if body.Flagged == nil {
+		c.JSON(422, gin.H{"error": "Expected true or false for flagged"})
+		return
+	}
+	if err := s.dm.SetFlag(id, *body.Flagged); err != nil {
 		c.JSON(500, gin.H{"error": "Could not save flag."})
 		return
 	}
