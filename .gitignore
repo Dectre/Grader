@@ -46,6 +46,7 @@ PDFs/
 
 # Error logs
 error_log.txt
+.grader.lock
 *.log
 
 # (Optional) Ignore real student data if you don't want it public

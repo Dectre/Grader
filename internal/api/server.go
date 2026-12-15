@@ -77,8 +77,8 @@ func (s *Server) requireDM() gin.HandlerFunc {
 	}
 }
 
-func (s *Server) Run(addr string) error {
-	return s.router.Run(addr)
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.router.ServeHTTP(w, r)
 }
 
 func (s *Server) findStudent(id string) *models.Student {
@@ -341,4 +341,3 @@ func (s *Server) renderStudentRow(st *models.Student) string {
 	html += "</tr>"
 	return html
 }
-
