@@ -189,7 +189,7 @@ Two ways to import:
 - **Bulk zip upload** (recommended): upload the Moodle zip; each PDF is renamed after its parent folder.
 - **Multiple PDFs**: drop several PDFs at once.
 
-The app matches each PDF to a student by searching the filename for the student's first and last name (ignoring spaces, underscores, and ZWNJ characters).
+Use an exact student ID such as `0003.pdf` or a unique full name. The matcher normalizes Persian and Arabic letter variants, case and spacing. It leaves ambiguous names, conflicting identifiers and multiple candidates unassigned for review. Moodle participant numbers are separate from student IDs.
 
 ---
 
