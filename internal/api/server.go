@@ -96,6 +96,14 @@ func (s *Server) scoped(handler func(*gradingSession, *gin.Context)) gin.Handler
 			c.JSON(409, gin.H{"error": "Assignment changed. Reopen it before grading."})
 			return
 		}
+		item, ok := resolve(c, c.Param("assignment"))
+		if !ok {
+			return
+		}
+		if item.Path() != session.dm.AssignmentDir {
+			c.JSON(409, gin.H{"error": "Assignment changed"})
+			return
+		}
 		if id := c.Param("id"); id != "" && c.Request.Method == http.MethodPost {
 			rev, ok := session.revisions[id]
 			if !ok {

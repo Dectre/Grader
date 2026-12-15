@@ -14,7 +14,7 @@ func TestIsolatedAssignmentsAndStaleWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"HW9", "HW10"} {
-		if w := post(s, "/api/select", fmt.Sprintf(`{"name":%q}`, name)); w.Code != 200 {
+		if w := post(s, "/api/select", fmt.Sprintf(`{"id":%q}`, name)); w.Code != 200 {
 			t.Fatal(w.Body)
 		}
 	}
