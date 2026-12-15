@@ -48,6 +48,15 @@ PDFs/
 error_log.txt
 *.log
 
-# (Optional) Ignore real student data if you don't want it public
-# If you want to keep them local only, uncomment the line below:
-# Data/*.csv
+# Private inputs, reports, annotations and local state
+Data/
+NativeAnnotations/
+assignments.json
+grades.csv
+grades.xlsx
+*.sqlite*
+*.db
+*.bak
+*.pdf
+*.zip
+GRADER-STATE.md
