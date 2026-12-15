@@ -51,70 +51,45 @@ func NewDataManager(assignmentDir string) (*DataManager, bool) {
 	}
 	dm.ExcelPath = filepath.Join(dm.OutputDir, "grades.xlsx")
 	dm.CSVPath = filepath.Join(dm.OutputDir, "grades.csv")
-	os.MkdirAll(dm.OutputDir, dirPerm)
-	os.MkdirAll(dm.PDFDir, dirPerm)
-	os.MkdirAll(dm.DataDir, dirPerm)
-	if dm.checkAndCreateTemplates() {
+	for _, dir := range []string{dm.OutputDir, dm.DataDir, dm.PDFDir} {
+		if err := os.MkdirAll(dir, dirPerm); err != nil {
+			return nil, false
+		}
+	}
+	missing := false
+	for name, template := range map[string]string{"rubric.csv": rubricTemplate, "students.csv": studentsTemplate} {
+		path := filepath.Join(dm.DataDir, name)
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			if err := os.WriteFile(path, []byte(template), 0600); err != nil {
+				return nil, false
+			}
+			missing = true
+		}
+	}
+	if missing {
 		return nil, true
 	}
-	dm.loadRubric()
-	dm.loadStudents()
+	rubric, err := readInput(dm.DataDir, "rubric")
+	if err != nil {
+		return nil, false
+	}
+	for _, row := range rubric {
+		limit, _ := strconv.ParseFloat(row[1], 64)
+		dm.Questions = append(dm.Questions, row[0])
+		dm.MaxGrades = append(dm.MaxGrades, limit)
+	}
+	students, err := readInput(dm.DataDir, "students")
+	if err != nil {
+		return nil, false
+	}
+	for i, row := range students {
+		dm.Students = append(dm.Students, dm.parseStudentRow(row, i))
+	}
 	if err := dm.loadSavedData(); err != nil {
 		return nil, false
 	}
 	dm.recalcFullyGraded()
 	return dm, false
-}
-
-func (dm *DataManager) checkAndCreateTemplates() bool {
-	needsSetup := false
-	studentsFile := filepath.Join(dm.DataDir, "students.csv")
-	rubricFile := filepath.Join(dm.DataDir, "rubric.csv")
-	if _, err := os.Stat(studentsFile); os.IsNotExist(err) {
-		f, _ := os.Create(studentsFile)
-		f.WriteString(studentsTemplate)
-		f.Close()
-		needsSetup = true
-	}
-	if _, err := os.Stat(rubricFile); os.IsNotExist(err) {
-		f, _ := os.Create(rubricFile)
-		f.WriteString(rubricTemplate)
-		f.Close()
-		needsSetup = true
-	}
-	if !needsSetup {
-		sf, err := os.Open(studentsFile)
-		if err == nil {
-			reader := csv.NewReader(sf)
-			records, _ := reader.ReadAll()
-			sf.Close()
-			if len(records) < 2 {
-				needsSetup = true
-			}
-		}
-	}
-	return needsSetup
-}
-
-func (dm *DataManager) loadRubric() {
-	f, err := os.Open(filepath.Join(dm.DataDir, "rubric.csv"))
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	reader := csv.NewReader(f)
-	records, _ := reader.ReadAll()
-	for i, row := range records {
-		if i == 0 {
-			continue
-		}
-		if len(row) >= 2 {
-			q := utils.RemoveBOM(strings.TrimSpace(row[0]))
-			mg, _ := strconv.ParseFloat(strings.TrimSpace(row[1]), 64)
-			dm.Questions = append(dm.Questions, q)
-			dm.MaxGrades = append(dm.MaxGrades, mg)
-		}
-	}
 }
 
 func (dm *DataManager) findPDF(name, surname, id string) string {
@@ -154,32 +129,6 @@ func (dm *DataManager) matchPDFByName(cleanFile, firstName, lastName string) boo
 	return firstName != "" && lastName != "" && strings.Contains(cleanFile, firstName) && strings.Contains(cleanFile, lastName)
 }
 
-func (dm *DataManager) loadStudents() {
-	f, err := os.Open(filepath.Join(dm.DataDir, "students.csv"))
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	reader := csv.NewReader(f)
-	records, _ := reader.ReadAll()
-	if len(records) < 2 {
-		return
-	}
-	headers := dm.parseHeaders(records[0])
-	idx := 0
-	for i := 1; i < len(records); i++ {
-		s := dm.parseStudentRow(records[i], headers, idx)
-		if s == nil {
-			continue
-		}
-		dm.Students = append(dm.Students, s)
-		idx++
-	}
-	for i := range dm.Students {
-		dm.Students[i].Index = i
-	}
-}
-
 func (dm *DataManager) parseHeaders(row []string) map[string]int {
 	headers := make(map[string]int)
 	for i, h := range row {
@@ -188,13 +137,8 @@ func (dm *DataManager) parseHeaders(row []string) map[string]int {
 	return headers
 }
 
-func (dm *DataManager) parseStudentRow(row []string, headers map[string]int, idx int) *models.Student {
-	id := utils.CleanID(row[headers["نام کاربری"]])
-	if id == "" || id == missingID {
-		return nil
-	}
-	name := strings.TrimSpace(row[headers["نام"]])
-	surname := strings.TrimSpace(row[headers["نام خانوادگی"]])
+func (dm *DataManager) parseStudentRow(row []string, idx int) *models.Student {
+	name, surname, id := row[0], row[1], utils.CleanID(row[2])
 	pdf := dm.findPDF(name, surname, id)
 	s := &models.Student{
 		Index:        idx,
