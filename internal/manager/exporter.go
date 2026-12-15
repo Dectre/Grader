@@ -1,13 +1,10 @@
 package manager
 
 import (
-	"archive/zip"
-	"bytes"
 	"encoding/csv"
 	"fmt"
 	"io"
-	"os"
-	"strings"
+	"strconv"
 
 	"github.com/xuri/excelize/v2"
 	"grader/internal/models"
@@ -34,8 +31,7 @@ const (
 	colWidthCheck    = 14
 	colWidthFlag     = 12
 
-	hugeNum   = "10^9"
-	yellowRGB = "FFFFFF00"
+	hugeNum = "10^9"
 )
 
 type ExcelBuilder struct {
@@ -58,35 +54,37 @@ type ExcelBuilder struct {
 	stylesCache  map[string]int
 }
 
-func (dm *DataManager) ExportFiles() {
-	dm.writeCSVReport()
-	dm.writeExcelReport()
+func (dm *DataManager) writeCSVReport() error {
+	return snapshot(dm.CSVPath, func(dst io.Writer) error {
+		if _, err := io.WriteString(dst, bom); err != nil {
+			return err
+		}
+		writer := csv.NewWriter(dst)
+		if err := dm.writeCSVHeader(writer); err != nil {
+			return err
+		}
+		for _, s := range dm.Students {
+			if err := dm.writeCSVRow(writer, s); err != nil {
+				return err
+			}
+		}
+		writer.Flush()
+		return writer.Error()
+	})
 }
 
-func (dm *DataManager) writeCSVReport() {
-	f, _ := os.Create(dm.CSVPath)
-	defer f.Close()
-	f.WriteString("\xef\xbb\xbf")
-	writer := csv.NewWriter(f)
-	dm.writeCSVHeader(writer)
-	for _, s := range dm.Students {
-		dm.writeCSVRow(writer, s)
-	}
-	writer.Flush()
-}
-
-func (dm *DataManager) writeCSVHeader(w *csv.Writer) {
+func (dm *DataManager) writeCSVHeader(w *csv.Writer) error {
 	header := []string{"First Name", "Last Name", "Student ID"}
 	header = append(header, dm.Questions...)
 	header = append(header, "Total Score", "Description", "Not Submitted", "Fully Graded", "Flagged", "_Submitted")
-	w.Write(header)
+	return w.Write(header)
 }
 
-func (dm *DataManager) writeCSVRow(w *csv.Writer, s *models.Student) {
+func (dm *DataManager) writeCSVRow(w *csv.Writer, s *models.Student) error {
 	row := []string{s.Name, s.Surname, s.ID}
 	for _, q := range dm.Questions {
 		if val, ok := s.Grades[q].(float64); ok {
-			row = append(row, fmt.Sprintf("%.2f", val))
+			row = append(row, strconv.FormatFloat(val, 'f', -1, 64))
 		} else {
 			row = append(row, "")
 		}
@@ -97,7 +95,7 @@ func (dm *DataManager) writeCSVRow(w *csv.Writer, s *models.Student) {
 	row = append(row, fmt.Sprintf("%t", s.FullyGraded))
 	row = append(row, fmt.Sprintf("%t", s.Flagged))
 	row = append(row, fmt.Sprintf("%t", s.IsSubmitted))
-	w.Write(row)
+	return w.Write(row)
 }
 
 func (dm *DataManager) studentTotalCSV(s *models.Student) string {
@@ -105,12 +103,12 @@ func (dm *DataManager) studentTotalCSV(s *models.Student) string {
 		return "0.00"
 	}
 	if s.FullyGraded {
-		return fmt.Sprintf("%.2f", s.TotalScore)
+		return strconv.FormatFloat(s.TotalScore, 'f', -1, 64)
 	}
 	return ""
 }
 
-func (dm *DataManager) writeExcelReport() {
+func (dm *DataManager) WriteExcelReport() error {
 	b := newExcelBuilder(dm.Questions, len(dm.Students))
 	b.initFile()
 	b.writeQuestionHeaders()
@@ -123,10 +121,25 @@ func (dm *DataManager) writeExcelReport() {
 	b.addCheckboxValidation()
 	b.applyCellStyles()
 	b.configurePanes()
-	b.save(dm.ExcelPath)
-	if len(dm.Students) > 0 {
-		injectFlagHighlight(dm.ExcelPath, b.flagSqref(), b.flagFormula())
-	}
+	return replaceFile(dm.ExcelPath, func(dst io.Writer) (err error) {
+		defer func() {
+			if closeErr := b.xf.Close(); err == nil {
+				err = closeErr
+			}
+		}()
+		if len(dm.Students) > 0 {
+			style, err := b.xf.NewConditionalStyle(&excelize.Style{Fill: excelize.Fill{Type: "pattern", Color: []string{"FFFF00"}, Pattern: 1}})
+			if err != nil {
+				return err
+			}
+			if err = b.xf.SetConditionalFormat(b.sheet, b.flagSqref(), []excelize.ConditionalFormatOptions{
+				{Type: "formula", Criteria: b.flagFormula(), Format: &style},
+			}); err != nil {
+				return err
+			}
+		}
+		return b.xf.Write(dst)
+	})
 }
 
 func newExcelBuilder(questions []string, studentCount int) *ExcelBuilder {
@@ -266,7 +279,7 @@ func (b *ExcelBuilder) writeStudentTotalFormula(row int) {
 		return
 	}
 	firstQ, _ := excelize.ColumnNumberToName(firstQuestionCol)
-	lastQ, _ := excelize.ColumnNumberToName(firstQuestionCol-1+len(b.questions))
+	lastQ, _ := excelize.ColumnNumberToName(firstQuestionCol - 1 + len(b.questions))
 	formula := fmt.Sprintf(`=IF(%s%d="%s", 0, IF(%s%d="%s", SUM(%s%d:%s%d), ""))`,
 		b.nsColName, row, checkOn, b.fgColName, row, checkOn, firstQ, row, lastQ, row)
 	b.xf.SetCellFormula(b.sheet, fmt.Sprintf("%s%d", b.totColName, row), formula)
@@ -381,105 +394,10 @@ func (b *ExcelBuilder) configurePanes() {
 	b.xf.SetSheetView(b.sheet, 0, &excelize.ViewOptions{RightToLeft: func(b bool) *bool { return &b }(false)})
 }
 
-func (b *ExcelBuilder) save(path string) {
-	b.xf.SaveAs(path)
-}
-
 func (b *ExcelBuilder) flagSqref() string {
 	return fmt.Sprintf("A%d:C%d", b.dataStartRow, b.maxR)
 }
 
 func (b *ExcelBuilder) flagFormula() string {
 	return fmt.Sprintf(`$%s%d="%s"`, b.flagColName, b.dataStartRow, checkOn)
-}
-
-func injectFlagHighlight(xlsxPath, sqref, formula string) error {
-	raw, err := os.ReadFile(xlsxPath)
-	if err != nil {
-		return err
-	}
-	entries, order, err := unzipBytes(raw)
-	if err != nil {
-		return err
-	}
-	dxfID := injectDxfStyle(entries)
-	injectConditionalRule(entries, sqref, formula, dxfID)
-	return repackZip(entries, order, xlsxPath)
-}
-
-func unzipBytes(raw []byte) (map[string][]byte, []string, error) {
-	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
-	if err != nil {
-		return nil, nil, err
-	}
-	entries := make(map[string][]byte)
-	var order []string
-	for _, zf := range zr.File {
-		rc, err := zf.Open()
-		if err != nil {
-			return nil, nil, err
-		}
-		b, _ := io.ReadAll(rc)
-		rc.Close()
-		entries[zf.Name] = b
-		order = append(order, zf.Name)
-	}
-	return entries, order, nil
-}
-
-func injectDxfStyle(entries map[string][]byte) int {
-	dxf := `<dxf><fill><patternFill patternType="solid"><fgColor rgb="` + yellowRGB + `"/><bgColor rgb="` + yellowRGB + `"/></patternFill></fill></dxf>`
-	styles := string(entries["xl/styles.xml"])
-	if idx := strings.Index(styles, "<dxfs"); idx != -1 {
-		rest := styles[idx:]
-		end := strings.Index(rest, ">")
-		tag := rest[:end+1]
-		count := 0
-		if ci := strings.Index(tag, `count="`); ci != -1 {
-			fmt.Sscanf(tag[ci+7:], "%d", &count)
-		}
-		newTag := strings.Replace(tag, fmt.Sprintf(`count="%d"`, count), fmt.Sprintf(`count="%d"`, count+1), 1)
-		if strings.HasSuffix(tag, "/>") {
-			styles = strings.Replace(styles, tag, strings.TrimSuffix(newTag, "/>")+dxf+`</dxfs>`, 1)
-		} else {
-			styles = strings.Replace(styles, tag, newTag, 1)
-			styles = strings.Replace(styles, `</dxfs>`, dxf+`</dxfs>`, 1)
-		}
-		entries["xl/styles.xml"] = []byte(styles)
-		return count
-	}
-	styles = strings.Replace(styles, `</cellStyles>`, `</cellStyles><dxfs count="1">`+dxf+`</dxfs>`, 1)
-	entries["xl/styles.xml"] = []byte(styles)
-	return 0
-}
-
-func injectConditionalRule(entries map[string][]byte, sqref, formula string, dxfID int) {
-	escFormula := strings.ReplaceAll(formula, `"`, "&quot;")
-	cf := fmt.Sprintf(`<conditionalFormatting sqref="%s"><cfRule type="expression" priority="1" dxfId="%d"><formula>%s</formula></cfRule></conditionalFormatting>`,
-		sqref, dxfID, escFormula)
-	sheet := string(entries["xl/worksheets/sheet1.xml"])
-	if idx := strings.Index(sheet, "<dataValidations"); idx != -1 {
-		sheet = sheet[:idx] + cf + sheet[idx:]
-	} else {
-		sheet = strings.Replace(sheet, `</worksheet>`, cf+`</worksheet>`, 1)
-	}
-	entries["xl/worksheets/sheet1.xml"] = []byte(sheet)
-}
-
-func repackZip(entries map[string][]byte, order []string, destPath string) error {
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for _, name := range order {
-		w, err := zw.Create(name)
-		if err != nil {
-			return err
-		}
-		if _, err := w.Write(entries[name]); err != nil {
-			return err
-		}
-	}
-	if err := zw.Close(); err != nil {
-		return err
-	}
-	return os.WriteFile(destPath, buf.Bytes(), 0644)
 }
