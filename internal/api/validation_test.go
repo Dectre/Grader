@@ -19,7 +19,7 @@ func TestRejectedGradeKeepsReports(t *testing.T) {
 		}
 		return b
 	}
-	csv, xlsx := read(s.dm.CSVPath), read(s.dm.ExcelPath)
+	csv, xlsx := read(s.sessions["HW9"].dm.CSVPath), read(s.sessions["HW9"].dm.ExcelPath)
 	for name, body := range map[string]string{
 		"99 out of 10":          `{"grades":{"Q1":99}}`,
 		"unknown key makes 110": `{"grades":{"Q1":10,"extra":100}}`,
@@ -33,12 +33,12 @@ func TestRejectedGradeKeepsReports(t *testing.T) {
 			if w := post(s, gradePath, body); w.Code != 422 {
 				t.Errorf("status %d", w.Code)
 			}
-			if s.dm.Students[0].TotalScore != 15 || !bytes.Equal(csv, read(s.dm.CSVPath)) || !bytes.Equal(xlsx, read(s.dm.ExcelPath)) {
+			if s.sessions["HW9"].dm.Students[0].TotalScore != 15 || !bytes.Equal(csv, read(s.sessions["HW9"].dm.CSVPath)) || !bytes.Equal(xlsx, read(s.sessions["HW9"].dm.ExcelPath)) {
 				t.Error("changed committed data")
 			}
 		})
 	}
-	if w := post(s, "/api/student/unknown/submit", initialGrade); w.Code != 404 {
+	if w := post(s, "/api/v1/assignments/HW9/student/unknown/submit", initialGrade); w.Code != 404 {
 		t.Error(w.Code)
 	}
 }
@@ -50,7 +50,7 @@ func TestPatchPreservesZeroPrecisionAndComment(t *testing.T) {
 			t.Fatal(w.Body)
 		}
 	}
-	dm, setup := manager.NewDataManager(s.dm.AssignmentDir)
+	dm, setup := manager.NewDataManager(s.sessions["HW9"].dm.AssignmentDir)
 	if dm == nil || setup {
 		t.Fatal("reload")
 	}
@@ -58,7 +58,7 @@ func TestPatchPreservesZeroPrecisionAndComment(t *testing.T) {
 	if st.TotalScore != 7.123456 || st.Grades["Q1"] != 0.0 || st.Description != "first" || !st.FullyGraded {
 		t.Fatal(st)
 	}
-	if w := post(s, gradePath, `{"grades":{"Q2":""}}`); w.Code != 200 || s.dm.Students[0].FullyGraded {
+	if w := post(s, gradePath, `{"grades":{"Q2":""}}`); w.Code != 200 || s.sessions["HW9"].dm.Students[0].FullyGraded {
 		t.Fatal("clear")
 	}
 }

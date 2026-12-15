@@ -13,7 +13,7 @@ import (
 
 func (s *Server) handleHome(c *gin.Context) {
 	name := "index.html"
-	if s.dm == nil {
+	if s.sessions[c.Query("assignment")] == nil {
 		name = "select.html"
 	}
 	file, err := s.staticFS.ReadFile(name)
@@ -57,6 +57,14 @@ func (s *Server) handleSelectAssignment(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "Bad Request"})
 		return
 	}
+	if !manager.AssignmentExists(body.Name) {
+		c.JSON(404, gin.H{"error": "Unknown assignment"})
+		return
+	}
+	if s.sessions[body.Name] != nil {
+		c.JSON(200, gin.H{"status": "ok"})
+		return
+	}
 	dm, needsSetup := manager.NewDataManager(manager.AssignmentPath(body.Name))
 	if needsSetup {
 		c.JSON(200, gin.H{
@@ -69,13 +77,8 @@ func (s *Server) handleSelectAssignment(c *gin.Context) {
 		c.JSON(409, gin.H{"error": "Cannot read saved grades. Check roster, rubric and backup before continuing."})
 		return
 	}
-	s.dm = dm
+	s.sessions[body.Name] = newSession(dm)
 	dm.Touch()
-	c.JSON(200, gin.H{"status": "ok"})
-}
-
-func (s *Server) handleSwitchAssignment(c *gin.Context) {
-	s.dm = nil
 	c.JSON(200, gin.H{"status": "ok"})
 }
 
@@ -122,6 +125,7 @@ func (s *Server) handleUploadDataFile(c *gin.Context) {
 		c.JSON(500, gin.H{"error": "Save failed"})
 		return
 	}
+	delete(s.sessions, c.Param("name"))
 	c.JSON(200, gin.H{"status": "success"})
 }
 
@@ -145,6 +149,7 @@ func (s *Server) handleSetDataText(c *gin.Context) {
 		c.JSON(500, gin.H{"error": "Write failed"})
 		return
 	}
+	delete(s.sessions, c.Param("name"))
 	c.JSON(200, gin.H{"status": "success"})
 }
 
@@ -177,6 +182,7 @@ func (s *Server) handleUploadPDFs(c *gin.Context) {
 			added++
 		}
 	}
+	delete(s.sessions, name)
 	c.JSON(200, gin.H{"status": "success", "added": added})
 }
 
@@ -186,6 +192,7 @@ func (s *Server) handleDeleteAssignment(c *gin.Context) {
 		c.JSON(500, gin.H{"error": "Delete failed"})
 		return
 	}
+	delete(s.sessions, c.Param("name"))
 	c.JSON(200, gin.H{"status": "success"})
 }
 
@@ -207,5 +214,6 @@ func (s *Server) handleRenameAssignment(c *gin.Context) {
 		c.JSON(409, gin.H{"error": "duplicate"})
 		return
 	}
+	delete(s.sessions, c.Param("name"))
 	c.JSON(200, gin.H{"status": "success"})
 }
