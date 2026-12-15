@@ -317,7 +317,7 @@ function uploadPDFs(input) {
     for (const f of input.files) fd.append('files', f);
     fetch(`/api/assignment/${setupName}/pdfs`, { method: 'POST', body: fd })
         .then(r => r.json())
-        .then(d => { log('✅ ' + (d.added || 0) + ' PDF(s) added to "' + setupTitle + '".', 'ok'); input.value = ''; });
+        .then(d => { if (d.error) { alert(d.error); input.value = ''; return; } log('✅ ' + (d.added || 0) + ' PDF(s) added to "' + setupTitle + '".', 'ok'); input.value = ''; });
 }
 
 async function renameAssignment(name) {
