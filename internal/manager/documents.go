@@ -146,7 +146,7 @@ func (dm *DataManager) PreviewDocument(id, name string) ([]byte, string, time.Ti
 }
 
 func (dm *DataManager) ChangeDocument(id string, choice DocumentChoice) error {
-	student := dm.findStudent(id)
+	student := dm.StudentByID(id)
 	if student == nil {
 		return os.ErrNotExist
 	}

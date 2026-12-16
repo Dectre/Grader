@@ -127,12 +127,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *gradingSession) findStudent(id string) *models.Student {
-	for _, st := range s.dm.Students {
-		if st.ID == id {
-			return st
-		}
-	}
-	return nil
+	return s.dm.StudentByID(id)
 }
 
 func (s *gradingSession) handleInit(c *gin.Context) {
