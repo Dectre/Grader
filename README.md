@@ -285,6 +285,21 @@ remove the archived field on that ID in assignments.json, check for duplicate
 titles and restart. For rollback to a previous binary restore the entire
 pre-upgrade backup. Do not mix registry versions or rename folders by hand.
 
+## PDF viewer
+
+The grading workspace embeds [Mozilla PDF.js](https://github.com/mozilla/pdf.js)
+with local assets. Use its controls for page jumps, thumbnails, single or
+continuous layout, zoom, Fit Width, Fit Page, rotation and drag-to-pan.
+The browser remembers position by assignment, student and document. Grader can
+preload the next PDF in the current queue up to 4 MiB and cancels it when
+you move to another student.
+**Open in New Tab** opens an independent viewer. Password-protected and
+unsupported PDFs can still be opened with **Open original**.
+
+Grader embeds PDF.js 6.5.438 and its fonts, CMaps and decoders. See
+[the bundled license](viewer/LICENSE) and the asset-specific license files
+in `viewer/`. The embedded viewer does not run PDF scripts.
+
 ## Review queue
 
 Filter grading by partial, pending, flagged, missing PDFs, or explicit

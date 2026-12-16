@@ -22,6 +22,7 @@ import (
 //go:embed index.html
 //go:embed select.html
 //go:embed fonts/*
+//go:embed viewer
 var staticFS embed.FS
 
 func main() {

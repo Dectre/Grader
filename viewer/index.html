@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Submission viewer</title>
+  <link rel="stylesheet" href="./pdf_viewer.css">
+  <link rel="stylesheet" href="./viewer.css">
+  <script type="module" src="./viewer.mjs"></script>
+</head>
+<body>
+  <div id="viewerTools" role="toolbar" aria-label="PDF controls">
+    <button id="thumbToggle" type="button" aria-expanded="false">Pages</button>
+    <button id="previous" type="button" aria-label="Previous page">&#8592;</button>
+    <label>Page <input id="page" type="number" min="1" value="1" inputmode="numeric"></label>
+    <span id="pageCount"></span>
+    <button id="next" type="button" aria-label="Next page">&#8594;</button>
+    <button id="zoomOut" type="button" aria-label="Zoom out">&#8722;</button>
+    <button id="zoomIn" type="button" aria-label="Zoom in">+</button>
+    <select id="scale" aria-label="Fit and zoom">
+      <option value="page-width">Fit Width</option>
+      <option value="page-fit">Fit Page</option>
+      <option value="1">100%</option>
+      <option value="custom" hidden>Custom</option>
+    </select>
+    <button id="rotate" type="button">Rotate</button>
+    <button id="pan" type="button" aria-pressed="false">Pan</button>
+    <select id="layout" aria-label="Page layout">
+      <option value="single">Single page</option>
+      <option value="continuous">Continuous</option>
+    </select>
+    <a id="openOriginal" target="_blank" rel="noopener">Open original</a>
+  </div>
+  <div id="viewerStatus" role="status">Opening PDF...</div>
+  <main>
+    <aside id="thumbnails" hidden aria-label="Page thumbnails"></aside>
+    <div id="pageShell">
+      <div id="viewerContainer" tabindex="0" aria-label="PDF pages">
+        <div id="viewer" class="pdfViewer"></div>
+      </div>
+    </div>
+  </main>
+</body>
+</html>
