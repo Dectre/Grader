@@ -201,7 +201,7 @@ func (dm *DataManager) recoverWorkbook() error {
 	if err := dm.restoreRows(header, rows[dataStartRow-1:]); err != nil {
 		return err
 	}
-	return dm.recoverQuestionNotes(xf)
+	return dm.recoverQuestionSheets(xf)
 }
 
 func (dm *DataManager) restoreRows(header []string, rows [][]string) error {

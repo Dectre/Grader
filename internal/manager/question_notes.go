@@ -6,11 +6,9 @@ import (
 	"slices"
 	"unicode/utf8"
 
-	"github.com/xuri/excelize/v2"
 	"grader/internal/models"
 )
 
-const questionNotesSheet = "Question Notes"
 const maxQuestionNoteLength = 4000
 
 func validateQuestionNote(student *models.Student, question, note string) error {
@@ -60,70 +58,6 @@ func insertQuestionNotes(tx *sql.Tx, student *models.Student) error {
 		if _, err := tx.Exec("INSERT INTO question_note (student_id,question,note) VALUES (?,?,?)", student.ID, question, note); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-func (dm *DataManager) writeQuestionNotesSheet(xf *excelize.File) error {
-	row := 0
-	for _, student := range dm.Students {
-		if len(student.QuestionNotes) == 0 {
-			continue
-		}
-		for _, question := range dm.Questions {
-			note := student.QuestionNotes[question]
-			if note == "" {
-				continue
-			}
-			if row == 0 {
-				if _, err := xf.NewSheet(questionNotesSheet); err != nil {
-					return err
-				}
-				columns := []string{"Student ID", "Question", "Note"}
-				if err := xf.SetSheetRow(questionNotesSheet, "A1", &columns); err != nil {
-					return err
-				}
-				if err := xf.SetColWidth(questionNotesSheet, "A", "A", 18); err != nil {
-					return err
-				}
-				if err := xf.SetColWidth(questionNotesSheet, "B", "B", 30); err != nil {
-					return err
-				}
-				if err := xf.SetColWidth(questionNotesSheet, "C", "C", 65); err != nil {
-					return err
-				}
-				row = 1
-			}
-			row++
-			cells := []string{student.ID, question, note}
-			if err := xf.SetSheetRow(questionNotesSheet, fmt.Sprintf("A%d", row), &cells); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func (dm *DataManager) recoverQuestionNotes(xf *excelize.File) error {
-	index, err := xf.GetSheetIndex(questionNotesSheet)
-	if err != nil || index < 0 {
-		return err
-	}
-	rows, err := xf.GetRows(questionNotesSheet, excelize.Options{RawCellValue: true})
-	if err != nil {
-		return err
-	}
-	if len(rows) == 0 || !slices.Equal(rows[0], []string{"Student ID", "Question", "Note"}) {
-		return fmt.Errorf("unrecognized question notes worksheet")
-	}
-	for _, row := range rows[1:] {
-		if len(row) != 3 {
-			return fmt.Errorf("invalid row in question notes worksheet")
-		}
-		if err := dm.restoreQuestionNote(row[0], row[1], row[2]); err != nil {
-			return err
-		}
-		dm.StudentByID(row[0]).IsSubmitted = true
 	}
 	return nil
 }
