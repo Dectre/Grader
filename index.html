@@ -492,19 +492,12 @@
                         <span style="font-size: 14px;">${q} (out of ${maxG}):</span>
                         <div style="display: flex; align-items: center; gap: 5px;">
                             <button class="max-btn" onclick="setMax('${q}', ${maxG})">Max</button>
-                            <input type="number" step="0.25" min="0" max="${maxG}" class="q-input" id="q_${q}" oninput="clampValue(this, ${maxG}); inputChanged()">
+                            <input type="number" step="any" min="0" max="${maxG}" class="q-input" id="q_${q}" oninput="inputChanged()">
                             <button class="lock-btn" id="lock_${q}" onclick="toggleLock('${q}')">🔓</button>
                         </div>
                     </div>
                 `;
             });
-        }
-
-        function clampValue(input, maxVal) {
-            if (input.value === "") return;
-            let val = parseFloat(input.value);
-            if (val > maxVal) input.value = maxVal;
-            if (val < 0) input.value = 0;
         }
 
         function studentStatusText(s) {
@@ -685,6 +678,13 @@
         async function submitGrade(advance = false) {
             if (state.saving) return;
             const student = currentStudent();
+            for (const q of state.appData.questions) {
+                const input = el('q_' + q);
+                if (input.validity && !input.validity.valid) {
+                    input.reportValidity();
+                    return;
+                }
+            }
             if (!hasSessionEdit(student.id)) inputChanged();
             const payload = state.sessionEdits[student.id];
             state.saving = true;

@@ -395,33 +395,29 @@ func (dm *DataManager) change(id string, apply func(*models.Student)) error {
 	return nil
 }
 
-func (dm *DataManager) SaveGrade(id string, grades map[string]interface{}, total float64, comments string, notSub bool) error {
+func (dm *DataManager) SaveGrade(id string, grades map[string]interface{}, comments *string, notSub *bool) error {
 	return dm.change(id, func(s *models.Student) {
-		for _, q := range dm.Questions {
-			s.Grades[q] = dm.parseGradeValue(grades[q])
+		for q, v := range grades {
+			s.Grades[q] = v
 		}
-		s.TotalScore = total
-		s.Description = comments
-		s.NotSubmitted = notSub
+		if comments != nil {
+			s.Description = *comments
+		}
+		if notSub != nil {
+			s.NotSubmitted = *notSub
+		}
+		s.TotalScore = 0
+		for _, q := range dm.Questions {
+			if s.NotSubmitted {
+				s.Grades[q] = ""
+				continue
+			}
+			if grade, ok := s.Grades[q].(float64); ok {
+				s.TotalScore += grade
+			}
+		}
 		s.IsSubmitted = true
 	})
-}
-
-func (dm *DataManager) parseGradeValue(v interface{}) interface{} {
-	switch val := v.(type) {
-	case float64:
-		return val
-	case string:
-		if val == "" {
-			return ""
-		}
-		if f, err := strconv.ParseFloat(val, 64); err == nil {
-			return f
-		}
-		return ""
-	default:
-		return ""
-	}
 }
 
 func (dm *DataManager) SetFlag(id string, flagged bool) error {
