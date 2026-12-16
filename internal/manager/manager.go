@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/xuri/excelize/v2"
 	"grader/internal/models"
@@ -85,48 +84,14 @@ func NewDataManager(assignmentDir string) (*DataManager, bool) {
 	for i, row := range students {
 		dm.Students = append(dm.Students, dm.parseStudentRow(row, i))
 	}
+	if err := dm.matchDocuments(); err != nil {
+		return nil, false
+	}
 	if err := dm.loadSavedData(); err != nil {
 		return nil, false
 	}
 	dm.recalcFullyGraded()
 	return dm, false
-}
-
-func (dm *DataManager) findPDF(name, surname, id string) string {
-	files, err := os.ReadDir(dm.PDFDir)
-	if err != nil {
-		return ""
-	}
-	firstName := utils.CleanString(name)
-	lastName := utils.CleanString(surname)
-	cleanID := utils.CleanString(id)
-	var bestPath string
-	var bestTime time.Time
-	var idPath string
-	for _, file := range files {
-		if !strings.HasSuffix(strings.ToLower(file.Name()), ".pdf") {
-			continue
-		}
-		cleanFile := utils.CleanString(file.Name())
-		if match := dm.matchPDFByName(cleanFile, firstName, lastName); match {
-			info, err := file.Info()
-			if err == nil && (bestPath == "" || info.ModTime().After(bestTime)) {
-				bestPath = filepath.Join(dm.PDFDir, file.Name())
-				bestTime = info.ModTime()
-			}
-		}
-		if idPath == "" && cleanID != "" && strings.Contains(cleanFile, cleanID) {
-			idPath = filepath.Join(dm.PDFDir, file.Name())
-		}
-	}
-	if bestPath != "" {
-		return bestPath
-	}
-	return idPath
-}
-
-func (dm *DataManager) matchPDFByName(cleanFile, firstName, lastName string) bool {
-	return firstName != "" && lastName != "" && strings.Contains(cleanFile, firstName) && strings.Contains(cleanFile, lastName)
 }
 
 func (dm *DataManager) parseHeaders(row []string) map[string]int {
@@ -139,14 +104,11 @@ func (dm *DataManager) parseHeaders(row []string) map[string]int {
 
 func (dm *DataManager) parseStudentRow(row []string, idx int) *models.Student {
 	name, surname, id := row[0], row[1], utils.CleanID(row[2])
-	pdf := dm.findPDF(name, surname, id)
 	s := &models.Student{
 		Index:        idx,
 		ID:           id,
 		Name:         name,
 		Surname:      surname,
-		HasPDF:       pdf != "",
-		PDFPath:      pdf,
 		Grades:       make(map[string]interface{}),
 		IsSubmitted:  false,
 		NotSubmitted: false,
