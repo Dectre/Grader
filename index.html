@@ -240,8 +240,8 @@
             </div>
         </div>
         <div style="display:flex;gap:10px;">
-            <button class="btn btn-submit" style="background-color:#238636;" onclick="window.open('/api/download/grades','_blank')">⬇️ Excel</button>
-            <button class="btn btn-submit" onclick="window.open('/api/download/pdf_view','_blank')">📄 Grades PDF/View</button>
+            <button class="btn btn-submit" style="background-color:#238636;" onclick="window.open(api + '/download/grades','_blank')">⬇️ Excel</button>
+            <button class="btn btn-submit" onclick="window.open(api + '/download/pdf_view','_blank')">📄 Grades PDF/View</button>
             <button class="btn" onclick="togglePDF()">👁️ Hide/Show PDF</button>
             <button class="btn" onclick="openPDFTab()">↗️ Open in New Tab</button>
             <button class="btn" onclick="toggleStats()">📊 Stats</button>
@@ -342,7 +342,10 @@
     </div>
 
     <script>
+        const assignment = new URLSearchParams(location.search).get('assignment');
+        const api = '/api/v1/assignments/' + encodeURIComponent(assignment);
         const state = {
+            loadId: 0,
             appData: { questions: [], max_grades: [], students: [], stats: {} },
             currentIndex: 0,
             sessionEdits: {},
@@ -451,11 +454,12 @@
         }
 
         async function toggleFlag() {
+            if (state.loading || state.saving) return;
             const student = currentStudent();
             const newState = !student.flagged;
-            const res = await fetch(`/api/student/${student.id}/flag`, {
+            const res = await fetch(`${api}/student/${encodeURIComponent(student.id)}/flag`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'If-Match': student.revision },
                 body: JSON.stringify({ flagged: newState })
             });
             if (!res.ok) {
@@ -463,6 +467,7 @@
                 return;
             }
             if (res.ok) {
+                student.revision = res.headers.get('ETag');
                 student.flagged = newState;
                 updateFlagButton();
                 updateDropdown();
@@ -472,7 +477,8 @@
         async function initApp() {
             applySavedTheme();
             applySidebarWidth();
-            const res = await fetch('/api/init');
+            const res = await fetch(api + '/init');
+            if (!res.ok) { location.href = '/'; return; }
             state.appData = await res.json();
             buildForm();
             updateDropdown();
@@ -519,7 +525,8 @@
         }
 
         async function fetchStudentData(student) {
-            const res = await fetch(`/api/student/${student.id}`);
+            const res = await fetch(`${api}/student/${encodeURIComponent(student.id)}`);
+            if (!res.ok) throw new Error('Student unavailable');
             return await res.json();
         }
 
@@ -549,31 +556,54 @@
             el('txtComments').disabled = !!store.desc;
         }
 
-        async function loadStudent(idx) {
-            state.currentIndex = parseInt(idx);
-            const student = currentStudent();
-            renderStudentInfo(student);
-
-            let grades, desc, notSub;
-            if (hasSessionEdit(student.id)) {
-                grades = state.sessionEdits[student.id].grades;
-                desc = state.sessionEdits[student.id].comments;
-                notSub = state.sessionEdits[student.id].not_submitted;
-            } else {
-                const data = await fetchStudentData(student);
-                grades = data.grades;
-                desc = data.description;
-                notSub = data.not_submitted;
-                student.is_submitted = data.is_submitted;
-                student.fully_graded = data.fully_graded;
-                student.flagged = data.flagged;
+        function setLoading(value) {
+            state.loading = value;
+            el('btnSubmit').disabled = value || !!state.saving;
+            for (const id of ['formArea', 'cbNotSubmitted', 'txtComments', 'btnUploadPdf', 'btnFlag']) {
+                el(id).inert = value;
             }
+        }
 
-            applyGradesToForm(student, grades, desc, notSub);
-            refreshLockUI();
-            updatePdfVisibility();
-            updateStatusLabel();
-            updateFlagButton();
+        async function loadStudent(idx) {
+            const loadId = ++state.loadId;
+            state.abort?.abort();
+            state.abort = new AbortController();
+            const { signal } = state.abort;
+            state.currentIndex = Number(idx);
+            const student = currentStudent();
+            setLoading(true);
+            renderStudentInfo(student);
+            el('pdfViewer').style.display = 'none';
+            el('noPdfOverlay').style.display = 'none';
+            if (state.pdfURL) URL.revokeObjectURL(state.pdfURL);
+            state.pdfURL = null;
+            const draft = state.sessionEdits[student.id];
+            try {
+                const data = draft || await fetchStudentData(student);
+                if (loadId !== state.loadId) return;
+                if (student.has_pdf) {
+                    const res = await fetch(`${api}/pdf/${encodeURIComponent(student.id)}`, { signal });
+                    if (!res.ok) throw new Error('Document unavailable');
+                    const pdf = await res.blob();
+                    if (loadId !== state.loadId) return;
+                    state.pdfURL = URL.createObjectURL(pdf);
+                }
+                if (!draft) {
+                    student.revision = data.revision;
+                    student.is_submitted = data.is_submitted;
+                    student.not_submitted = data.not_submitted;
+                    student.fully_graded = data.fully_graded;
+                    student.flagged = data.flagged;
+                }
+                applyGradesToForm(student, data.grades, draft ? draft.comments : data.description, data.not_submitted);
+                refreshLockUI();
+                updatePdfVisibility();
+                updateStatusLabel();
+                updateFlagButton();
+                setLoading(false);
+            } catch {
+                if (loadId === state.loadId) setText('saveMessage', 'Loading failed. Reselect the student or reopen the assignment.');
+            }
         }
 
         function updatePdfVisibility() {
@@ -583,7 +613,7 @@
             const noPdfOverlay = el('noPdfOverlay');
 
             if (student.has_pdf) {
-                const targetSrc = `/api/pdf/${student.id}`;
+                const targetSrc = state.pdfURL;
                 if (pdfViewer.getAttribute('src') !== targetSrc) pdfViewer.setAttribute('src', targetSrc);
                 pdfViewer.style.display = 'block';
                 noPdfOverlay.style.display = 'none';
@@ -602,11 +632,14 @@
             const student = currentStudent();
             const formData = new FormData();
             formData.append('file', file);
-            const res = await fetch(`/api/student/${student.id}/upload`, { method: 'POST', body: formData });
+            const res = await fetch(`${api}/student/${encodeURIComponent(student.id)}/upload`, { method: 'POST', headers: { 'If-Match': student.revision }, body: formData });
             if (res.ok) {
+                student.revision = res.headers.get('ETag');
                 student.has_pdf = true;
                 updateDropdown();
-                loadStudent(state.currentIndex);
+                if (student === currentStudent()) loadStudent(state.currentIndex);
+            } else {
+                setText('saveMessage', 'Upload failed. Recheck the file and student.');
             }
             event.target.value = '';
         }
@@ -628,6 +661,7 @@
         }
 
         function inputChanged() {
+            if (state.loading) return;
             const student = currentStudent();
             const { grades, total } = readFormGrades();
             state.sessionEdits[student.id] = {
@@ -676,7 +710,7 @@
         }
 
         async function submitGrade(advance = false) {
-            if (state.saving) return;
+            if (state.saving || state.loading) return;
             const student = currentStudent();
             for (const q of state.appData.questions) {
                 const input = el('q_' + q);
@@ -687,13 +721,14 @@
             }
             if (!hasSessionEdit(student.id)) inputChanged();
             const payload = state.sessionEdits[student.id];
+            const startedOn = state.loadId;
             state.saving = true;
             el('btnSubmit').disabled = true;
             setText('saveMessage', 'Saving…');
             try {
-                const res = await fetch(`/api/student/${encodeURIComponent(student.id)}/submit`, {
+                const res = await fetch(`${api}/student/${encodeURIComponent(student.id)}/submit`, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: { 'Content-Type': 'application/json', 'If-Match': student.revision },
                     body: JSON.stringify(payload),
                 });
                 const data = await res.json();
@@ -701,6 +736,7 @@
                     setText('saveMessage', data.error || 'Save failed. Please retry.');
                     return;
                 }
+                student.revision = res.headers.get('ETag');
                 state.appData.stats = data.stats;
                 student.is_submitted = true;
                 student.not_submitted = payload.not_submitted;
@@ -710,14 +746,14 @@
                 setText('saveMessage', data.report_error || (unchanged ? 'Saved.' : 'Newer edits are unsaved.'));
                 updateDropdown();
                 renderStats();
-                if (currentStudent() !== student || !unchanged) return;
+                if (currentStudent() !== student || !unchanged || startedOn !== state.loadId) return;
                 updateStatusLabel();
                 if (advance) goNext();
             } catch {
                 setText('saveMessage', 'Save unconfirmed. Check the connection and retry.');
             } finally {
                 state.saving = false;
-                el('btnSubmit').disabled = false;
+                el('btnSubmit').disabled = !!state.loading;
             }
         }
 
@@ -778,7 +814,7 @@
 
         function openPDFTab() {
             const student = currentStudent();
-            if (student.has_pdf) window.open(`/api/pdf/${student.id}`, '_blank');
+            if (student.has_pdf) window.open(`${api}/pdf/${encodeURIComponent(student.id)}`, '_blank');
         }
 
         function toggleSearch() {
@@ -836,7 +872,6 @@
 
         async function switchAssignment() {
             if (!confirm("Switch assignment? Unsaved changes will be lost.")) return;
-            await fetch('/api/switch', { method: 'POST' });
             location.href = '/';
         }
 
