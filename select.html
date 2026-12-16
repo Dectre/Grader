@@ -282,13 +282,30 @@ function openSetup(name) {
 function closeSetup() { document.getElementById('setupOverlay').style.display = 'none'; }
 function closeEditor() { document.getElementById('editorBox').style.display = 'none'; }
 
-function uploadKind(kind, input) {
-    const file = input.files[0];
-    if (!file) return;
+async function importCSV(kind, options, suffix = '') {
+    const url = `/api/assignment/${setupName}/files/${kind}${suffix}`;
+    const title = setupTitle;
+    try {
+        const preview = await fetch(url + '?preview=1', options);
+        const data = await preview.json();
+        if (!preview.ok) throw new Error(data.error);
+        if (!confirm(`${title} / ${kind}: ${data.accepted} valid rows, 0 rejected. Apply?`)) return false;
+        const result = await fetch(url, options);
+        if (!result.ok) throw new Error((await result.json()).error);
+        log(`${title}: saved ${kind}.csv`, 'ok');
+        return true;
+    } catch (error) {
+        alert(error.message);
+        return false;
+    }
+}
+
+async function uploadKind(kind, input) {
+    if (!input.files.length) return;
     const fd = new FormData();
-    fd.append('file', file);
-    fetch(`/api/assignment/${setupName}/files/${kind}`, { method: 'POST', body: fd })
-        .then(() => { log('✅ ' + kind + '.csv uploaded for "' + setupTitle + '".', 'ok'); input.value = ''; });
+    fd.append('file', input.files[0]);
+    await importCSV(kind, { method: 'POST', body: fd });
+    input.value = '';
 }
 
 async function editKind(kind) {
@@ -302,13 +319,11 @@ async function editKind(kind) {
 
 async function saveEditor() {
     const content = document.getElementById('editorText').value;
-    await fetch(`/api/assignment/${setupName}/files/${editorKind}/text`, {
+    if (await importCSV(editorKind, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content })
-    });
-    log('✅ ' + editorKind + '.csv saved for "' + setupTitle + '".', 'ok');
-    closeEditor();
+    }, '/text')) closeEditor();
 }
 
 function uploadPDFs(input) {

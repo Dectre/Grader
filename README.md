@@ -159,6 +159,12 @@ Run it:
 
 ## 🗃️ Input Files
 
+Preview checks the entire UTF-8 input (8 MiB maximum) before applying it.
+Cancel leaves the assignment unchanged. A validation error identifies the
+first problem row. Once reports exist, use a separate assignment for changed
+inputs. The previous input is retained beside the new one with a .bak suffix.
+English First name, Last name and Username are also supported.
+
 ### `students.csv`
 Moodle's student export format. Must have these columns (UTF-8 with or without BOM):
 
