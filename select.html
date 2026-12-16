@@ -69,6 +69,7 @@ input:focus, textarea:focus { box-shadow: 0 0 0 3px rgba(88,166,255,.25); outlin
   <div class="head">
     <h1>📚 Assignments</h1>
     <div class="controls">
+      <a href="/devices" id="deviceSettings">Devices</a>
       <button class="icon-btn" id="sortName" onclick="setSortKey('name')">Name</button>
       <button class="icon-btn" id="sortCreated" onclick="setSortKey('created')">Created</button>
       <button class="icon-btn" id="sortModified" onclick="setSortKey('modified')">Modified</button>
@@ -77,7 +78,7 @@ input:focus, textarea:focus { box-shadow: 0 0 0 3px rgba(88,166,255,.25); outlin
   </div>
   <input id="search" placeholder="🔍 Search..." oninput="render()">
   <div class="list" id="list"></div>
-  <div class="row">
+  <div class="row" id="createAssignmentRow">
     <input id="newName" placeholder="New assignment (e.g. HW1)" onkeydown="if(event.key==='Enter')createNew()">
     <button class="primary" onclick="createNew()">Create</button>
   </div>
@@ -237,9 +238,7 @@ function render() {
         const arrow = document.createElement('span');
         arrow.innerText = '→';
 
-        right.appendChild(ren);
-        right.appendChild(del);
-        right.appendChild(gear);
+        if (location.protocol !== 'https:') right.append(ren, del, gear);
         right.appendChild(arrow);
 
         d.appendChild(left);
@@ -362,6 +361,8 @@ async function deleteAssignment(name) {
     load();
 }
 
+if (location.protocol === 'https:') document.getElementById('deviceSettings').hidden = true;
+if (location.protocol === 'https:') document.getElementById('createAssignmentRow').style.display = 'none';
 applySavedTheme();
 updateSortUI();
 load();

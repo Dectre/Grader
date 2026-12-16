@@ -63,7 +63,23 @@ func run() error {
 	port := flag.Int("port", 8080, "preferred loopback port (0 selects an available port)")
 	noBrowser := flag.Bool("no-browser", false, "print the address without opening a browser")
 	root := flag.String("data-dir", filepath.Dir(exe), "directory containing Assignments")
+	lanAddress := flag.String("lan-address", "", "enable LAN on a specific private IP and port")
+	lanHost := flag.String("lan-host", "", "DNS name in the TLS certificate (defaults to the LAN IP)")
+	lanCert := flag.String("lan-cert", "", "path to the LAN TLS certificate chain")
+	lanKey := flag.String("lan-key", "", "path to the LAN TLS private key")
 	flag.Parse()
+	if *lanAddress != "" && (*lanCert == "" || *lanKey == "") {
+		return fmt.Errorf("LAN requires -lan-cert and -lan-key")
+	}
+	for _, p := range []*string{lanCert, lanKey} {
+		if *p != "" {
+			resolved, err := filepath.Abs(*p)
+			if err != nil {
+				return err
+			}
+			*p = resolved
+		}
+	}
 	dir, err := filepath.Abs(*root)
 	if err != nil {
 		return err
@@ -86,8 +102,18 @@ func run() error {
 	defer ln.Close()
 	host := ln.Addr().String()
 	addr := "http://" + host
+	grader := api.NewServer(staticFS)
+	var lan *lanAccess
+	if *lanAddress != "" {
+		lan, err = startLAN(*lanAddress, *lanHost, *lanCert, *lanKey, grader)
+		if err != nil {
+			return err
+		}
+		defer lan.stop()
+		fmt.Printf("LAN address: %s\n", lan.origin)
+	}
 	server := http.Server{
-		Handler:           localHandler(host, api.NewServer(staticFS)),
+		Handler:           localHandler(host, lan.hostHandler(host, grader)),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 2 * time.Minute,
 		WriteTimeout: 2 * time.Minute, IdleTimeout: 60 * time.Second,
 	}
