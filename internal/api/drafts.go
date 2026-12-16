@@ -30,8 +30,13 @@ func (s *gradingSession) draftBase(student *models.Student) string {
 		Absent, Submitted bool
 		Size, Modified    int64
 		Link              manager.DocumentChoice
-	}{s.dm.Questions, s.dm.MaxGrades, student.Grades, student.Description, filepath.Base(student.PDFPath),
-		student.NotSubmitted, student.IsSubmitted, size, modified, link}
+		QuestionNotes     map[string]string `json:",omitempty"`
+	}{
+		Questions: s.dm.Questions, MaxGrades: s.dm.MaxGrades, Grades: student.Grades,
+		Comments: student.Description, PDF: filepath.Base(student.PDFPath),
+		Absent: student.NotSubmitted, Submitted: student.IsSubmitted, Size: size,
+		Modified: modified, Link: link, QuestionNotes: student.QuestionNotes,
+	}
 	encoded, _ := json.Marshal(snapshot)
 	hash := sha256.Sum256(encoded)
 	return hex.EncodeToString(hash[:])
@@ -43,7 +48,13 @@ func (s *gradingSession) readDraft(student *models.Student) (*manager.Draft, err
 		return draft, err
 	}
 	// A crash between grade submission and draft cleanup can leave an exact copy.
-	if student.IsSubmitted && draft.Comments == student.Description && draft.NotSubmitted == student.NotSubmitted && reflect.DeepEqual(draft.Grades, student.Grades) {
+	if student.IsSubmitted && draft.Comments == student.Description && draft.NotSubmitted == student.NotSubmitted &&
+		reflect.DeepEqual(draft.Grades, student.Grades) {
+		for question, note := range draft.QuestionNotes {
+			if student.QuestionNotes[question] != note {
+				return draft, nil
+			}
+		}
 		return nil, s.dm.SaveDraft(student.ID, draft.ID, nil)
 	}
 	return draft, nil
@@ -56,12 +67,13 @@ func (s *gradingSession) handleDraft(c *gin.Context) {
 		return
 	}
 	var input struct {
-		Expected     string         `json:"expected"`
-		Base         string         `json:"base"`
-		Grades       map[string]any `json:"grades"`
-		Comments     string         `json:"comments"`
-		NotSubmitted bool           `json:"not_submitted"`
-		Discard      bool           `json:"discard"`
+		Expected      string            `json:"expected"`
+		Base          string            `json:"base"`
+		Grades        map[string]any    `json:"grades"`
+		QuestionNotes map[string]string `json:"question_notes"`
+		Comments      string            `json:"comments"`
+		NotSubmitted  bool              `json:"not_submitted"`
+		Discard       bool              `json:"discard"`
 	}
 	if !decodeChange(c, &input) {
 		return
@@ -88,7 +100,14 @@ func (s *gradingSession) handleDraft(c *gin.Context) {
 			c.JSON(422, gin.H{"error": "Invalid draft value for " + q})
 			return
 		}
-		next = &manager.Draft{ID: rand.Text(), Base: input.Base, SavedAt: time.Now().UTC(), Grades: input.Grades, Comments: input.Comments, NotSubmitted: input.NotSubmitted}
+		if err := manager.ValidateQuestionNotes(student, input.QuestionNotes); err != nil {
+			c.JSON(422, gin.H{"error": err.Error()})
+			return
+		}
+		next = &manager.Draft{
+			ID: rand.Text(), Base: input.Base, SavedAt: time.Now().UTC(), Grades: input.Grades,
+			Comments: input.Comments, QuestionNotes: input.QuestionNotes, NotSubmitted: input.NotSubmitted,
+		}
 	}
 	if err := s.dm.SaveDraft(student.ID, input.Expected, next); err != nil {
 		if errors.Is(err, manager.ErrDraftConflict) {

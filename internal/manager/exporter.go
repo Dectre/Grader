@@ -2,6 +2,7 @@ package manager
 
 import (
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strconv"
@@ -74,7 +75,7 @@ func (dm *DataManager) writeCSVReport() error {
 func (dm *DataManager) writeCSVHeader(w *csv.Writer) error {
 	header := []string{"First Name", "Last Name", "Student ID"}
 	header = append(header, dm.Questions...)
-	header = append(header, "Total Score", "Description", "Not Submitted", "Fully Graded", "Flagged", "_Submitted")
+	header = append(header, "Total Score", "Description", "Not Submitted", "Fully Graded", "Flagged", "_Submitted", dm.questionNotesColumn())
 	return w.Write(header)
 }
 
@@ -93,7 +94,15 @@ func (dm *DataManager) writeCSVRow(w *csv.Writer, s *models.Student) error {
 	row = append(row, fmt.Sprintf("%t", s.FullyGraded))
 	row = append(row, fmt.Sprintf("%t", s.Flagged))
 	row = append(row, fmt.Sprintf("%t", s.IsSubmitted))
-	return w.Write(row)
+	notes := ""
+	if len(s.QuestionNotes) > 0 {
+		encoded, err := json.Marshal(s.QuestionNotes)
+		if err != nil {
+			return err
+		}
+		notes = string(encoded)
+	}
+	return w.Write(append(row, notes))
 }
 
 func (dm *DataManager) studentTotalCSV(s *models.Student) string {
@@ -125,6 +134,9 @@ func (dm *DataManager) WriteExcelReport() error {
 				err = closeErr
 			}
 		}()
+		if err := dm.writeQuestionNotesSheet(b.xf); err != nil {
+			return err
+		}
 		if len(dm.Students) > 0 {
 			style, err := b.xf.NewConditionalStyle(&excelize.Style{Fill: excelize.Fill{Type: "pattern", Color: []string{"FFFF00"}, Pattern: 1}})
 			if err != nil {

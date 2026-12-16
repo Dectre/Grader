@@ -339,6 +339,15 @@ the entire assignment before experimenting on existing grades. The driver
 is [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite), distributed
 under BSD-3-Clause and usable without CGO. See [SQLite license notices](licenses/sqlite/).
 
+### Grade one question across students
+
+Under **Questions**, choose a question from the grading mode menu. The
+selected question stays in view as you navigate the review queue. Use
+**Question note** for feedback on that student's answer and **Save & next**
+to save before moving to the next student. Select **All questions** to
+return to the full rubric and the general student note. Saved question
+notes appear in the **Question Notes** worksheet in the Excel export.
+
 ## Grade history
 
 Open **Grade history** on a migrated assignment to see who changed a grade

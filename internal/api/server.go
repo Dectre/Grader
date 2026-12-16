@@ -174,6 +174,7 @@ func (s *gradingSession) handleGetStudent(c *gin.Context) {
 		"has_pdf":           st.HasPDF,
 		"history_available": s.dm.HasGradeHistory(),
 		"description":       st.Description,
+		"question_notes":    st.QuestionNotes,
 		"not_submitted":     st.NotSubmitted,
 		"is_submitted":      st.IsSubmitted,
 		"fully_graded":      st.FullyGraded,
@@ -193,10 +194,11 @@ func (s *gradingSession) handleSubmit(c *gin.Context) {
 		return
 	}
 	var body struct {
-		Grades       map[string]any `json:"grades"`
-		Comments     *string        `json:"comments"`
-		NotSubmitted *bool          `json:"not_submitted"`
-		Reason       string         `json:"reason"`
+		Grades        map[string]any    `json:"grades"`
+		QuestionNotes map[string]string `json:"question_notes"`
+		Comments      *string           `json:"comments"`
+		NotSubmitted  *bool             `json:"not_submitted"`
+		Reason        string            `json:"reason"`
 	}
 	if !decodeChange(c, &body) {
 		return
@@ -232,13 +234,17 @@ func (s *gradingSession) handleSubmit(c *gin.Context) {
 			return
 		}
 	}
+	if err := manager.ValidateQuestionNotes(student, body.QuestionNotes); err != nil {
+		c.JSON(422, gin.H{"error": err.Error()})
+		return
+	}
 	if choice, manual := s.dm.DocumentChoice(id); manual && choice.Name != "" && !absent {
 		if _, version, _, err := s.dm.ReadPDF(choice.Name); err != nil || version != choice.Version {
 			c.JSON(409, gin.H{"error": "Linked PDF changed. Choose and preview the document again."})
 			return
 		}
 	}
-	if err := s.dm.SaveGradeAs(id, body.Grades, body.Comments, body.NotSubmitted, auditActor(c, body.Reason, "Submitted grades")); err != nil {
+	if err := s.dm.SaveGradeWithNotes(id, body.Grades, body.Comments, body.QuestionNotes, body.NotSubmitted, auditActor(c, body.Reason, "Submitted grades")); err != nil {
 		if rejectRecordConflict(c, err) {
 			return
 		}

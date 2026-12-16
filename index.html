@@ -308,7 +308,10 @@
                         <h2 id="questionsTitle" style="font-size:inherit">Questions</h2>
                         <button type="button" class="btn btn-compact" id="btnLockAll" onclick="toggleLockAll()">Lock all</button>
                     </div>
-                    <div class="form-area" id="formArea"></div>
+                    <select class="student-select" id="questionFocus" aria-label="Grading mode" onchange="setQuestionFocus(this.value)" disabled>
+                        <option value="">All questions</option>
+                    </select>
+                    <div class="form-area" id="formArea" style="margin-top: 6px"></div>
                 </section>
 
                 <section class="desc-box" id="panelDesc">
@@ -317,6 +320,11 @@
                         <button type="button" class="lock-btn" id="btnLockDesc" onclick="toggleDescLock()" aria-label="Toggle note lock">🔓</button>
                     </div>
                     <textarea id="txtComments" dir="auto" oninput="inputChanged()" placeholder="Add a note"></textarea>
+                </section>
+
+                <section class="desc-box" id="questionNotePanel" hidden>
+                    <label for="txtQuestionNote"><strong>Question note</strong></label>
+                    <textarea id="txtQuestionNote" dir="auto" maxlength="4000" oninput="questionNoteChanged()" placeholder="Add a note for this question"></textarea>
                 </section>
 
                 <div id="draftRecovery" class="queue-panel" hidden>
@@ -333,6 +341,7 @@
                 <div class="btn-row">
                     <button class="btn btn-clear" onclick="clearInputs()">Clear</button>
                     <button class="btn btn-submit" id="btnSubmit" onclick="submitGrade()">Submit</button>
+                    <button class="btn" id="btnSubmitNext" onclick="submitGrade(true)" hidden>Save &amp; next</button>
                 </div>
                 <div class="btn-row">
                     <button class="btn" onclick="goPrev()">Previous</button>
@@ -424,6 +433,8 @@
             sessionEdits: Object.create(null),
             drafts: new Map(),
             reviewFilter: 'all',
+            questionFocus: '',
+            questionNotes: Object.create(null),
             lockStates: Object.create(null),
             isDescLocked: false,
         };
@@ -530,6 +541,16 @@
             if (!res.ok) { location.href = '/'; return; }
             state.appData = await res.json();
             buildForm();
+            const picker = el('questionFocus');
+            for (const question of state.appData.questions) {
+                const option = new Option(question, question);
+                option.dir = 'auto';
+                picker.add(option);
+            }
+            let focused = '';
+            try { focused = localStorage.getItem('grader.question.' + assignment) || ''; } catch {}
+            setQuestionFocus(state.appData.questions.includes(focused) ? focused : '');
+            picker.disabled = state.appData.questions.length === 0;
             updateDropdown();
             renderStats();
             const remembered = localStorage.getItem('grader.position.' + assignment);
@@ -573,6 +594,30 @@
             });
         }
 
+        function setQuestionFocus(question) {
+            state.questionFocus = question;
+            el('questionFocus').value = question;
+            for (const q of state.appData.questions) el('q_' + q).closest('.q-row').hidden = !!question && q !== question;
+            el('panelDesc').hidden = !!question;
+            el('questionNotePanel').hidden = !question;
+            el('btnSubmitNext').hidden = !question;
+            refreshQuestionNote();
+            try { localStorage.setItem('grader.question.' + assignment, question); } catch {}
+        }
+
+        function refreshQuestionNote() {
+            const question = state.questionFocus;
+            const field = el('txtQuestionNote');
+            field.value = question ? state.questionNotes[question] || '' : '';
+            field.disabled = !question || !currentStudent() || !!storeFor(currentStudent().id)[question];
+        }
+
+        function questionNoteChanged() {
+            if (state.loading || !state.questionFocus) return;
+            state.questionNotes[state.questionFocus] = getVal('txtQuestionNote');
+            inputChanged();
+        }
+
         function updateDropdown() {
             const select = el('studentSelect');
             select.replaceChildren();
@@ -606,7 +651,9 @@
             el('studentSelect').value = state.currentIndex;
         }
 
-        function applyGradesToForm(student, grades, desc, notSub) {
+        function applyGradesToForm(student, grades, desc, notSub, questionNotes) {
+            state.questionNotes = Object.assign(Object.create(null), questionNotes);
+            refreshQuestionNote();
             setChecked('cbNotSubmitted', notSub);
             setVal('txtComments', desc);
             const store = storeFor(student.id);
@@ -627,12 +674,13 @@
         function setLoading(value) {
             state.loading = value;
             el('btnSubmit').disabled = value || !!state.saving;
-            for (const id of ['formArea', 'cbNotSubmitted', 'txtComments', 'btnUploadPdf', 'btnChoosePdf', 'btnGradeHistory', 'btnFlag']) {
+            el('btnSubmitNext').disabled = value || !!state.saving;
+            for (const id of ['formArea', 'questionFocus', 'cbNotSubmitted', 'txtComments', 'txtQuestionNote', 'btnUploadPdf', 'btnChoosePdf', 'btnGradeHistory', 'btnFlag']) {
                 el(id).inert = value;
             }
         }
 
-        async function loadStudent(idx) {
+        async function loadStudent(idx, focusQuestion = false) {
             const loadId = ++state.loadId;
             const cachedPDF = state.preloadedPDF;
             state.preloadedPDF = null;
@@ -680,7 +728,9 @@
                 el('btnGradeHistory').hidden = !data.history_available;
                 const recovered = readDraft(student, data, draft);
                 const edit = draft || recovered;
-                applyGradesToForm(student, edit ? edit.grades : data.grades, edit ? edit.comments : data.description, edit ? edit.not_submitted : data.not_submitted);
+                const questionNotes = { ...data.question_notes, ...edit?.question_notes };
+                applyGradesToForm(student, edit ? edit.grades : data.grades, edit ? edit.comments : data.description,
+                    edit ? edit.not_submitted : data.not_submitted, questionNotes);
                 try { localStorage.setItem('grader.position.' + assignment, student.id); } catch {}
                 updateDropdown();
                 refreshLockUI();
@@ -688,6 +738,11 @@
                 updateStatusLabel();
                 updateFlagButton();
                 setLoading(false);
+                if (focusQuestion && state.questionFocus) {
+                    const input = el('q_' + state.questionFocus);
+                    const field = input.disabled ? el('txtQuestionNote') : input;
+                    field.focus({ preventScroll: true });
+                }
                 preloadNextPDF(loadId);
             } catch {
                 if (loadId === state.loadId) setText('saveMessage', 'Loading failed. Reselect the student or reopen the assignment.');
@@ -736,6 +791,9 @@
             lines.push('Status: ' + (snapshot.absent ? 'Did not submit' : snapshot.submitted ? 'Submitted' : 'Pending'));
             lines.push('Flag: ' + (snapshot.flagged ? 'Yes' : 'No'));
             if (snapshot.description) lines.push('Note: ' + snapshot.description);
+            for (const [question, note] of Object.entries(snapshot.question_notes || {})) {
+                lines.push(question + ' note: ' + note);
+            }
             return lines.join('\n');
         }
 
@@ -934,16 +992,16 @@
                 return null;
             }
             if (local || !data.draft) return null;
-            const { grades, comments, not_submitted } = data.draft;
+            const { grades, comments, not_submitted, question_notes } = data.draft;
             if (data.draft.base === data.draft_base) {
-                const restored = { grades, comments, not_submitted };
+                const restored = { grades, comments, not_submitted, question_notes };
                 state.sessionEdits[student.id] = restored;
                 setText('saveMessage', 'Draft restored. Submit to record the grade.');
                 return restored;
             }
             info.compare = { saved: data, draft: data.draft };
-            const saved = { grades: data.grades, comments: data.description, not_submitted: data.not_submitted };
-            setText('draftComparison', 'Saved\n' + JSON.stringify(saved, null, 2) + '\n\nDraft\n' + JSON.stringify({grades, comments, not_submitted}, null, 2));
+            const saved = { grades: data.grades, comments: data.description, not_submitted: data.not_submitted, question_notes: data.question_notes };
+            setText('draftComparison', 'Saved\n' + JSON.stringify(saved, null, 2) + '\n\nDraft\n' + JSON.stringify({grades, comments, not_submitted, question_notes}, null, 2));
             el('draftRecovery').hidden = false;
             return null;
         }
@@ -1004,10 +1062,14 @@
             if (restore) {
                 const grades = Object.create(null);
                 for (const q of state.appData.questions) grades[q] = draft.grades[q] ?? saved.grades[q] ?? '';
-                state.sessionEdits[student.id] = { grades, comments: draft.comments, not_submitted: draft.not_submitted };
+                const question_notes = Object.assign(Object.create(null), saved.question_notes);
+                for (const q of state.appData.questions) {
+                    if (Object.hasOwn(draft.question_notes || {}, q)) question_notes[q] = draft.question_notes[q];
+                }
+                state.sessionEdits[student.id] = { grades, comments: draft.comments, not_submitted: draft.not_submitted, question_notes };
                 info.compare = null;
                 el('draftRecovery').hidden = true;
-                applyGradesToForm(student, grades, draft.comments, draft.not_submitted);
+                applyGradesToForm(student, grades, draft.comments, draft.not_submitted, question_notes);
                 queueDraft(student);
                 updateStatusLabel();
             } else {
@@ -1047,6 +1109,7 @@
             state.sessionEdits[student.id] = {
                 grades,
                 comments: getVal('txtComments'),
+                question_notes: { ...state.questionNotes },
                 not_submitted: isChecked('cbNotSubmitted'),
             };
             queueDraft(student);
@@ -1094,7 +1157,8 @@
             for (const q of state.appData.questions) {
                 const input = el('q_' + q);
                 if (input.validity && !input.validity.valid) {
-                    input.reportValidity();
+                    if (state.questionFocus && q !== state.questionFocus) setText('saveMessage', 'Check the grade for ' + q + '.');
+                    else input.reportValidity();
                     return;
                 }
             }
@@ -1103,6 +1167,7 @@
             const startedOn = state.loadId;
             state.saving = true;
             el('btnSubmit').disabled = true;
+            el('btnSubmitNext').disabled = true;
             setText('saveMessage', 'Saving…');
             try {
                 const res = await fetch(`${api}/student/${encodeURIComponent(student.id)}/submit`, {
@@ -1140,13 +1205,22 @@
             } finally {
                 state.saving = false;
                 el('btnSubmit').disabled = !!state.loading;
+                el('btnSubmitNext').disabled = !!state.loading;
             }
         }
 
         function clearInputs() {
             const store = storeFor(currentStudent().id);
-            state.appData.questions.forEach(q => { if (!store[q]) setVal(`q_${q}`, ""); });
-            if (!store.desc) setVal('txtComments', "");
+            const question = state.questionFocus;
+            if (question) {
+                if (store[question]) return;
+                setVal('q_' + question, '');
+                setVal('txtQuestionNote', '');
+                questionNoteChanged();
+                return;
+            }
+            state.appData.questions.forEach(q => { if (!store[q]) setVal('q_' + q, ''); });
+            if (!store.desc) setVal('txtComments', '');
             inputChanged();
         }
 
@@ -1157,6 +1231,7 @@
         }
         function toggleLock(q) {
             setLockUI(q, !storeFor(currentStudent().id)[q]);
+            refreshQuestionNote();
             rememberLocks();
             syncLockAll();
         }
@@ -1175,6 +1250,7 @@
             store.desc = target;
             el('btnLockDesc').innerText = target ? "🔒" : "🔓";
             el('txtComments').disabled = target;
+            refreshQuestionNote();
             rememberLocks();
             syncLockAll();
         }
@@ -1231,7 +1307,7 @@
             const target = nextInQueue(queue, state.currentIndex, forward);
             if (target) {
                 setText('queueMessage','');
-                loadStudent(target.index);
+                loadStudent(target.index, true);
             }
             else setText('queueMessage', forward ? 'End of review queue.' : 'Start of review queue.');
         }
@@ -1423,7 +1499,8 @@
         }
 
         function qInputs() {
-            return state.appData.questions.map(q => el(`q_${q}`));
+            const questions = state.questionFocus ? [state.questionFocus] : state.appData.questions;
+            return questions.map(q => el('q_' + q));
         }
         function focusedQuestion() {
             const a = document.activeElement;

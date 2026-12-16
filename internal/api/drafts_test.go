@@ -57,3 +57,51 @@ func TestDraftRecoveryAndConflicts(t *testing.T) {
 		t.Fatal(draft, err)
 	}
 }
+
+func TestQuestionNotesPersistAndKeepDrafts(t *testing.T) {
+	server := fixture(t)
+	st := server.sessions["HW9"].findStudent("0003")
+	if w := post(server, gradePath, `{"grades":{},"question_notes":{"unknown":"wrong"}}`); w.Code != 422 {
+		t.Fatal(w.Code, w.Body)
+	}
+	if w := post(server, gradePath, `{"grades":{"Q1":7},"comments":"General","question_notes":{"Q1":"First","Q2":"Second"}}`); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	session := server.sessions["HW9"]
+	if st.IsSubmitted {
+		t.Fatal("save mutated the previous row")
+	}
+	st = session.findStudent("0003")
+	const draftPath = "/api/v1/assignments/HW9/student/0003/draft"
+	body, err := json.Marshal(map[string]any{
+		"base": session.draftBase(st), "grades": st.Grades, "comments": st.Description,
+		"question_notes": map[string]string{"Q1": "Changed"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := post(server, draftPath, string(body)); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	dm, _ := manager.NewDataManager(session.dm.AssignmentDir)
+	if dm == nil {
+		t.Fatal("could not reopen assignment")
+	}
+	session = newSession(dm)
+	st = session.findStudent("0003")
+	if st.Description != "General" || st.QuestionNotes["Q1"] != "First" || st.QuestionNotes["Q2"] != "Second" {
+		t.Fatal(st)
+	}
+	draft, err := session.readDraft(st)
+	if err != nil || draft == nil || draft.QuestionNotes["Q1"] != "Changed" {
+		t.Fatal(draft, err)
+	}
+	server.sessions["HW9"] = session
+	if w := post(server, gradePath, `{"grades":{},"question_notes":{"Q1":""}}`); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	st = session.findStudent("0003")
+	if st.QuestionNotes["Q1"] != "" || st.QuestionNotes["Q2"] != "Second" || st.Grades["Q1"] != 7.0 || st.Description != "General" {
+		t.Fatal(st)
+	}
+}
