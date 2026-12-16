@@ -1,6 +1,7 @@
 package api
 
 import (
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,7 +14,7 @@ import (
 
 func (s *Server) handleHome(c *gin.Context) {
 	name := "index.html"
-	if s.dm == nil {
+	if s.sessions[c.Query("assignment")] == nil {
 		name = "select.html"
 	}
 	file, err := s.staticFS.ReadFile(name)
@@ -25,7 +26,12 @@ func (s *Server) handleHome(c *gin.Context) {
 }
 
 func (s *Server) handleListAssignments(c *gin.Context) {
-	c.JSON(200, gin.H{"assignments": manager.GetAssignments()})
+	items, err := manager.GetAssignments()
+	if err != nil {
+		c.JSON(409, gin.H{"error": "Cannot read assignment registry. Check assignments.json and backups."})
+		return
+	}
+	c.JSON(200, gin.H{"assignments": items})
 }
 
 func (s *Server) handleCreateAssignment(c *gin.Context) {
@@ -41,38 +47,53 @@ func (s *Server) handleCreateAssignment(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "Bad Request"})
 		return
 	}
-	if manager.AssignmentExists(name) {
-		c.JSON(http.StatusConflict, gin.H{"error": "duplicate"})
+	item, err := manager.CreateAssignment(name)
+	if err != nil {
+		c.JSON(409, gin.H{"error": "Invalid or duplicate assignment, or directory unavailable."})
 		return
 	}
-	manager.CreateAssignment(name)
-	c.JSON(200, gin.H{"status": "success"})
+	c.JSON(200, gin.H{"status": "success", "id": item.ID})
 }
 
+func resolve(c *gin.Context, id string) (manager.Assignment, bool) {
+	item, err := manager.ResolveAssignment(id)
+	if err != nil {
+		c.JSON(404, gin.H{"error": "Assignment unavailable"})
+		return item, false
+	}
+	return item, true
+}
 
 func (s *Server) handleSelectAssignment(c *gin.Context) {
 	var body struct {
-		Name string `json:"name"`
+		ID string `json:"id"`
 	}
-	if err := c.BindJSON(&body); err != nil || body.Name == "" {
+	if err := c.BindJSON(&body); err != nil || body.ID == "" {
 		c.JSON(400, gin.H{"error": "Bad Request"})
 		return
 	}
-	dm, needsSetup := manager.NewDataManager(manager.AssignmentPath(body.Name))
+	item, ok := resolve(c, body.ID)
+	if !ok {
+		return
+	}
+	if s.sessions[body.ID] != nil {
+		c.JSON(200, gin.H{"status": "ok"})
+		return
+	}
+	dm, needsSetup := manager.NewDataManager(item.Path())
 	if needsSetup {
 		c.JSON(200, gin.H{
 			"status":   "needs_setup",
-			"data_dir": filepath.Join(manager.AssignmentPath(body.Name), "Data"),
+			"data_dir": filepath.Join(item.Path(), "Data"),
 		})
 		return
 	}
-	s.dm = dm
+	if dm == nil {
+		c.JSON(409, gin.H{"error": "Cannot read saved grades. Check roster, rubric and backup before continuing."})
+		return
+	}
+	s.sessions[body.ID] = newSession(dm)
 	dm.Touch()
-	c.JSON(200, gin.H{"status": "ok"})
-}
-
-func (s *Server) handleSwitchAssignment(c *gin.Context) {
-	s.dm = nil
 	c.JSON(200, gin.H{"status": "ok"})
 }
 
@@ -87,13 +108,16 @@ func dataFileName(kind string) (string, bool) {
 }
 
 func (s *Server) handleGetDataFile(c *gin.Context) {
-	name := filepath.Base(c.Param("name"))
+	item, valid := resolve(c, c.Param("name"))
+	if !valid {
+		return
+	}
 	fname, ok := dataFileName(c.Param("kind"))
 	if !ok {
 		c.JSON(400, gin.H{"error": "Bad Request"})
 		return
 	}
-	data, err := os.ReadFile(filepath.Join(manager.AssignmentPath(name), "Data", fname))
+	data, err := os.ReadFile(filepath.Join(item.Path(), "Data", fname))
 	if err != nil {
 		c.JSON(200, gin.H{"content": ""})
 		return
@@ -101,93 +125,108 @@ func (s *Server) handleGetDataFile(c *gin.Context) {
 	c.JSON(200, gin.H{"content": string(data)})
 }
 
-func (s *Server) handleUploadDataFile(c *gin.Context) {
-	name := filepath.Base(c.Param("name"))
-	fname, ok := dataFileName(c.Param("kind"))
+func (s *Server) importData(c *gin.Context, data []byte) {
+	item, ok := resolve(c, c.Param("name"))
 	if !ok {
-		c.JSON(400, gin.H{"error": "Bad Request"})
 		return
 	}
-	file, err := c.FormFile("file")
-	if err != nil || file == nil {
-		c.JSON(400, gin.H{"error": "No file"})
+	preview := c.Query("preview") == "1"
+	n, err := manager.ImportCSV(item.Path(), c.Param("kind"), data, preview)
+	if err != nil {
+		c.JSON(422, gin.H{"error": err.Error()})
 		return
 	}
-	dataDir := filepath.Join(manager.AssignmentPath(name), "Data")
-	os.MkdirAll(dataDir, 0755)
-	if err := c.SaveUploadedFile(file, filepath.Join(dataDir, fname)); err != nil {
-		c.JSON(500, gin.H{"error": "Save failed"})
+	if !preview {
+		delete(s.sessions, item.ID)
+	}
+	c.JSON(200, gin.H{"accepted": n, "rejected": 0, "preview": preview})
+}
+
+func (s *Server) handleUploadDataFile(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, manager.CSVLimit+(1<<20))
+	file, _, err := c.Request.FormFile("file")
+	if err != nil {
+		c.JSON(400, gin.H{"error": "Choose a CSV up to 8 MiB"})
 		return
 	}
-	c.JSON(200, gin.H{"status": "success"})
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, manager.CSVLimit+1))
+	if err != nil {
+		c.JSON(400, gin.H{"error": "Cannot read upload"})
+		return
+	}
+	s.importData(c, data)
 }
 
 func (s *Server) handleSetDataText(c *gin.Context) {
-	name := filepath.Base(c.Param("name"))
-	fname, ok := dataFileName(c.Param("kind"))
-	if !ok {
-		c.JSON(400, gin.H{"error": "Bad Request"})
-		return
-	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2*manager.CSVLimit)
 	var body struct {
 		Content string `json:"content"`
 	}
-	if err := c.BindJSON(&body); err != nil {
-		c.JSON(400, gin.H{"error": "Bad Request"})
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(400, gin.H{"error": "Cannot read editor content"})
 		return
 	}
-	dataDir := filepath.Join(manager.AssignmentPath(name), "Data")
-	os.MkdirAll(dataDir, 0755)
-	if err := os.WriteFile(filepath.Join(dataDir, fname), []byte(body.Content), 0644); err != nil {
-		c.JSON(500, gin.H{"error": "Write failed"})
-		return
-	}
-	c.JSON(200, gin.H{"status": "success"})
+	s.importData(c, []byte(body.Content))
 }
 
 func (s *Server) handleUploadPDFs(c *gin.Context) {
-	name := filepath.Base(c.Param("name"))
-	pdfDir := filepath.Join(manager.AssignmentPath(name), "PDFs")
-	form, _ := c.MultipartForm()
-	if form == nil {
-		c.JSON(400, gin.H{"error": "No files"})
+	item, valid := resolve(c, c.Param("name"))
+	if !valid {
 		return
 	}
-	added := 0
+	pdfDir := filepath.Join(item.Path(), "PDFs")
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<20)
+	form, err := c.MultipartForm()
+	if err != nil || len(form.File["files"]) == 0 {
+		c.JSON(400, gin.H{"error": "Choose a PDF or ZIP batch up to 256 MiB"})
+		return
+	}
+	batch := manager.NewPDFBatch(pdfDir)
 	for _, fh := range form.File["files"] {
-		lower := strings.ToLower(fh.Filename)
-		if strings.HasSuffix(lower, ".zip") {
-			tmp := filepath.Join(os.TempDir(), fh.Filename)
-			if err := c.SaveUploadedFile(fh, tmp); err != nil {
-				continue
+		src, err := fh.Open()
+		if err == nil {
+			if strings.EqualFold(filepath.Ext(fh.Filename), ".zip") {
+				err = batch.AddZip(src, fh.Size)
+			} else {
+				err = batch.Add(fh.Filename, src)
 			}
-			n, _ := manager.ImportZipToPDFs(tmp, pdfDir)
-			os.Remove(tmp)
-			added += n
-		} else if strings.HasSuffix(lower, ".pdf") {
-			src, err := fh.Open()
-			if err != nil {
-				continue
+			if closeErr := src.Close(); err == nil {
+				err = closeErr
 			}
-			manager.SavePDFToDir(src, pdfDir, fh.Filename)
-			src.Close()
-			added++
+		}
+		if err != nil {
+			if batch.Rollback() != nil {
+				c.JSON(500, gin.H{"error": "Import interrupted. Inspect PDFs before retrying."})
+				return
+			}
+			c.JSON(422, gin.H{"error": "Batch rejected. Check file types, sizes and duplicate names."})
+			return
 		}
 	}
-	c.JSON(200, gin.H{"status": "success", "added": added})
+	if batch.Count() == 0 {
+		c.JSON(422, gin.H{"error": "No PDFs in archive"})
+		return
+	}
+	delete(s.sessions, item.ID)
+	c.JSON(200, gin.H{"status": "success", "added": batch.Count()})
 }
 
 func (s *Server) handleDeleteAssignment(c *gin.Context) {
-	name := filepath.Base(c.Param("name"))
-	if err := manager.DeleteAssignment(name); err != nil {
+	item, valid := resolve(c, c.Param("name"))
+	if !valid {
+		return
+	}
+	if err := manager.DeleteAssignment(item.ID); err != nil {
 		c.JSON(500, gin.H{"error": "Delete failed"})
 		return
 	}
+	delete(s.sessions, c.Param("name"))
 	c.JSON(200, gin.H{"status": "success"})
 }
 
 func (s *Server) handleRenameAssignment(c *gin.Context) {
-	oldName := filepath.Base(c.Param("name"))
+	oldName := c.Param("name")
 	var body struct {
 		Name string `json:"name"`
 	}
@@ -204,5 +243,6 @@ func (s *Server) handleRenameAssignment(c *gin.Context) {
 		c.JSON(409, gin.H{"error": "duplicate"})
 		return
 	}
+
 	c.JSON(200, gin.H{"status": "success"})
 }

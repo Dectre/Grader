@@ -1,14 +1,18 @@
 package api
 
 import (
+	"crypto/rand"
 	"embed"
+	"encoding/json"
 	"fmt"
+	"html/template"
+	"io"
 	"io/fs"
+	"math"
 	"net/http"
-	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
+	"sync"
 
 	"grader/internal/manager"
 	"grader/internal/models"
@@ -16,21 +20,22 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const (
-	defaultMoodleID   = "0000000"
-	pdfFileNameFormat = "%s %s_%s_assignsubmission_file_%s.pdf"
-)
-
 type Server struct {
 	router   *gin.Engine
-	dm       *manager.DataManager
+	sessions map[string]*gradingSession
 	staticFS embed.FS
 }
 
 func NewServer(staticFS embed.FS) *Server {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.Default()
-	s := &Server{router: r, staticFS: staticFS}
+	s := &Server{router: r, staticFS: staticFS, sessions: make(map[string]*gradingSession)}
+	var mu sync.Mutex
+	r.Use(func(c *gin.Context) {
+		mu.Lock()
+		defer mu.Unlock()
+		c.Next()
+	})
 	s.setupRoutes()
 	return s
 }
@@ -46,7 +51,6 @@ func (s *Server) setupRoutes() {
 	s.router.GET("/api/assignments", s.handleListAssignments)
 	s.router.POST("/api/assignments", s.handleCreateAssignment)
 	s.router.POST("/api/select", s.handleSelectAssignment)
-	s.router.POST("/api/switch", s.handleSwitchAssignment)
 
 	s.router.GET("/api/assignment/:name/files/:kind", s.handleGetDataFile)
 	s.router.POST("/api/assignment/:name/files/:kind", s.handleUploadDataFile)
@@ -55,33 +59,70 @@ func (s *Server) setupRoutes() {
 	s.router.POST("/api/assignment/:name/delete", s.handleDeleteAssignment)
 	s.router.POST("/api/assignment/:name/rename", s.handleRenameAssignment)
 
-	grading := s.router.Group("/", s.requireDM())
-	grading.GET("/api/init", s.handleInit)
-	grading.GET("/api/student/:id", s.handleGetStudent)
-	grading.POST("/api/student/:id/submit", s.handleSubmit)
-	grading.POST("/api/student/:id/flag", s.handleFlag)
-	grading.POST("/api/student/:id/upload", s.handleUpload)
-	grading.GET("/api/pdf/:id", s.handleGetPDF)
-	grading.GET("/api/download/grades", s.handleDownloadGrades)
-	grading.GET("/api/download/pdf_view", s.handlePDFView)
+	grading := s.router.Group("/api/v1/assignments/:assignment")
+	grading.GET("/init", s.scoped((*gradingSession).handleInit))
+	grading.GET("/student/:id", s.scoped((*gradingSession).handleGetStudent))
+	grading.POST("/student/:id/submit", s.scoped((*gradingSession).handleSubmit))
+	grading.POST("/student/:id/flag", s.scoped((*gradingSession).handleFlag))
+	grading.POST("/student/:id/upload", s.scoped((*gradingSession).handleUpload))
+	grading.GET("/pdf/:id", s.scoped((*gradingSession).handleGetPDF))
+	grading.GET("/download/grades", s.scoped((*gradingSession).handleDownloadGrades))
+	grading.GET("/download/pdf_view", s.scoped((*gradingSession).handlePDFView))
 }
 
-func (s *Server) requireDM() gin.HandlerFunc {
+type gradingSession struct {
+	dm        *manager.DataManager
+	revisions map[string]string
+}
+
+func newSession(dm *manager.DataManager) *gradingSession {
+	session := &gradingSession{dm: dm, revisions: make(map[string]string)}
+	for _, st := range dm.Students {
+		session.revisions[st.ID] = rand.Text()
+	}
+	return session
+}
+
+func (s *Server) scoped(handler func(*gradingSession, *gin.Context)) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if s.dm == nil {
-			c.JSON(http.StatusPreconditionRequired, gin.H{"error": "No assignment selected"})
-			c.Abort()
+		session := s.sessions[c.Param("assignment")]
+		if session == nil {
+			c.JSON(409, gin.H{"error": "Assignment changed. Reopen it before grading."})
 			return
 		}
-		c.Next()
+		item, ok := resolve(c, c.Param("assignment"))
+		if !ok {
+			return
+		}
+		if item.Path() != session.dm.AssignmentDir {
+			c.JSON(409, gin.H{"error": "Assignment changed"})
+			return
+		}
+		if id := c.Param("id"); id != "" && c.Request.Method == http.MethodPost {
+			rev, ok := session.revisions[id]
+			if !ok {
+				c.JSON(404, gin.H{"error": "Unknown student"})
+				return
+			}
+			if c.GetHeader("If-Match") != rev {
+				c.JSON(409, gin.H{"error": "Record changed. Compare with a fresh tab before retrying."})
+				return
+			}
+		}
+		handler(session, c)
 	}
+}
+
+func (s *gradingSession) advance(c *gin.Context, id string) {
+	s.revisions[id] = rand.Text()
+	c.Header("ETag", s.revisions[id])
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.router.ServeHTTP(w, r)
 }
 
-func (s *Server) findStudent(id string) *models.Student {
+func (s *gradingSession) findStudent(id string) *models.Student {
 	for _, st := range s.dm.Students {
 		if st.ID == id {
 			return st
@@ -90,7 +131,7 @@ func (s *Server) findStudent(id string) *models.Student {
 	return nil
 }
 
-func (s *Server) handleInit(c *gin.Context) {
+func (s *gradingSession) handleInit(c *gin.Context) {
 	var students []map[string]interface{}
 	for _, st := range s.dm.Students {
 		students = append(students, map[string]interface{}{
@@ -113,7 +154,7 @@ func (s *Server) handleInit(c *gin.Context) {
 	})
 }
 
-func (s *Server) handleGetStudent(c *gin.Context) {
+func (s *gradingSession) handleGetStudent(c *gin.Context) {
 	id := c.Param("id")
 	st := s.findStudent(id)
 	if st == nil {
@@ -121,7 +162,7 @@ func (s *Server) handleGetStudent(c *gin.Context) {
 		return
 	}
 	c.JSON(200, gin.H{
-		"grades":        st.Grades,
+		"grades": st.Grades, "revision": s.revisions[id],
 		"description":   st.Description,
 		"not_submitted": st.NotSubmitted,
 		"is_submitted":  st.IsSubmitted,
@@ -130,95 +171,124 @@ func (s *Server) handleGetStudent(c *gin.Context) {
 	})
 }
 
-func (s *Server) handleSubmit(c *gin.Context) {
+func (s *gradingSession) handleSubmit(c *gin.Context) {
 	id := c.Param("id")
-	var body struct {
-		Grades       map[string]interface{} `json:"grades"`
-		Comments     string                 `json:"comments"`
-		NotSubmitted bool                   `json:"not_submitted"`
-	}
-	if err := c.BindJSON(&body); err != nil {
-		c.JSON(400, gin.H{"error": "Bad Request"})
+	student := s.findStudent(id)
+	if student == nil {
+		c.JSON(404, gin.H{"error": "Unknown student"})
 		return
 	}
-	total := s.calculateTotal(body.Grades)
-	s.dm.SaveGrade(id, body.Grades, total, body.Comments, body.NotSubmitted)
-	s.dm.Touch()
-	c.JSON(200, gin.H{"status": "success", "stats": s.dm.GetStats()})
-}
-
-func (s *Server) calculateTotal(grades map[string]interface{}) float64 {
-	total := 0.0
-	for _, v := range grades {
-		switch val := v.(type) {
-		case float64:
-			total += val
-		case string:
-			if f, err := strconv.ParseFloat(val, 64); err == nil {
-				total += f
-			}
+	var body struct {
+		Grades       map[string]any `json:"grades"`
+		Comments     *string        `json:"comments"`
+		NotSubmitted *bool          `json:"not_submitted"`
+	}
+	if !decodeChange(c, &body) {
+		return
+	}
+	if body.Grades == nil {
+		c.JSON(422, gin.H{"error": "Expected a grades object"})
+		return
+	}
+	absent := student.NotSubmitted
+	if body.NotSubmitted != nil {
+		absent = *body.NotSubmitted
+	}
+	limits := make(map[string]float64, len(s.dm.Questions))
+	for i, q := range s.dm.Questions {
+		limits[q] = s.dm.MaxGrades[i]
+	}
+	for q, v := range body.Grades {
+		limit, known := limits[q]
+		if !known {
+			c.JSON(422, gin.H{"error": "Unknown question: " + q})
+			return
+		}
+		if v == "" {
+			continue
+		}
+		grade, ok := v.(float64)
+		if !ok || math.IsNaN(grade) || math.IsInf(grade, 0) || grade < 0 || grade > limit || absent {
+			c.JSON(422, gin.H{"error": fmt.Sprintf("Invalid grade for %s. Use a number from 0 to %g, or leave blank for absence.", q, limit)})
+			return
 		}
 	}
-	return total
-}
-
-func (s *Server) handleFlag(c *gin.Context) {
-	id := c.Param("id")
-	var body struct {
-		Flagged bool `json:"flagged"`
-	}
-	if err := c.BindJSON(&body); err != nil {
-		c.JSON(400, gin.H{"error": "Bad Request"})
+	if err := s.dm.SaveGrade(id, body.Grades, body.Comments, body.NotSubmitted); err != nil {
+		c.JSON(500, gin.H{"error": "Could not save grades. Check output folder and retry."})
 		return
 	}
-	s.dm.SetFlag(id, body.Flagged)
+	s.advance(c, id)
+	s.dm.Touch()
+	result := gin.H{"status": "success", "stats": s.dm.GetStats()}
+	if err := s.dm.WriteExcelReport(); err != nil {
+		result["report_error"] = "Grades saved. Close the workbook and click Excel to retry."
+	}
+	c.JSON(200, result)
+}
+
+func decodeChange(c *gin.Context, dst any) bool {
+	reader := http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+	decoder := json.NewDecoder(reader)
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(dst) != nil || decoder.Decode(new(any)) != io.EOF {
+		c.JSON(400, gin.H{"error": "Expected one valid JSON object up to 1 MiB"})
+		return false
+	}
+	return true
+}
+
+func (s *gradingSession) handleFlag(c *gin.Context) {
+	id := c.Param("id")
+	if s.findStudent(id) == nil {
+		c.JSON(404, gin.H{"error": "Unknown student"})
+		return
+	}
+	var body struct {
+		Flagged *bool `json:"flagged"`
+	}
+	if !decodeChange(c, &body) {
+		return
+	}
+	if body.Flagged == nil {
+		c.JSON(422, gin.H{"error": "Expected true or false for flagged"})
+		return
+	}
+	if err := s.dm.SetFlag(id, *body.Flagged); err != nil {
+		c.JSON(500, gin.H{"error": "Could not save flag."})
+		return
+	}
+	s.advance(c, id)
 	s.dm.Touch()
 	c.JSON(200, gin.H{"status": "success"})
 }
 
-func (s *Server) handleUpload(c *gin.Context) {
+func (s *gradingSession) handleUpload(c *gin.Context) {
 	id := c.Param("id")
 	student := s.findStudent(id)
 	if student == nil {
 		c.JSON(404, gin.H{"error": "Not Found"})
 		return
 	}
-	file, _ := c.FormFile("file")
-	if file == nil {
-		c.JSON(400, gin.H{"error": "No file"})
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 33<<20)
+	file, _, err := c.Request.FormFile("file")
+	if err != nil {
+		c.JSON(400, gin.H{"error": "Choose a PDF up to 32 MiB"})
 		return
 	}
-	moodleID := s.extractMoodleID()
-	newName := s.buildPDFFileName(student, moodleID)
-	path := filepath.Join(s.dm.PDFDir, newName)
-	c.SaveUploadedFile(file, path)
-	student.PDFPath = path
+	defer file.Close()
+	name := student.ID + ".pdf"
+	if err := manager.SavePDFToDir(file, s.dm.PDFDir, name); err != nil {
+		c.JSON(422, gin.H{"error": "Invalid PDF or original already exists"})
+		return
+	}
+	student.PDFPath = filepath.Join(s.dm.PDFDir, name)
 	student.HasPDF = true
+	s.advance(c, id)
 	s.dm.Touch()
 	c.JSON(200, gin.H{"status": "success"})
 }
 
-func (s *Server) extractMoodleID() string {
-	files, _ := os.ReadDir(s.dm.PDFDir)
-	for _, f := range files {
-		if !strings.HasSuffix(f.Name(), ".pdf") {
-			continue
-		}
-		parts := strings.Split(f.Name(), "_")
-		if len(parts) > 2 {
-			if _, err := strconv.Atoi(parts[1]); err == nil {
-				return parts[1]
-			}
-		}
-	}
-	return defaultMoodleID
-}
-
-func (s *Server) buildPDFFileName(student *models.Student, moodleID string) string {
-	return fmt.Sprintf(pdfFileNameFormat, student.Name, student.Surname, moodleID, student.ID)
-}
-
-func (s *Server) handleGetPDF(c *gin.Context) {
+func (s *gradingSession) handleGetPDF(c *gin.Context) {
 	id := c.Param("id")
 	st := s.findStudent(id)
 	if st == nil || !st.HasPDF {
@@ -232,36 +302,40 @@ func (s *Server) handleGetPDF(c *gin.Context) {
 	c.File(st.PDFPath)
 }
 
-func (s *Server) handleDownloadGrades(c *gin.Context) {
+func (s *gradingSession) handleDownloadGrades(c *gin.Context) {
+	if err := s.dm.WriteExcelReport(); err != nil {
+		c.String(500, "Could not rebuild grades.xlsx. Close the workbook and retry.")
+		return
+	}
 	c.Header("Content-Disposition", "attachment; filename=grades.xlsx")
 	c.Header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 	c.File(s.dm.ExcelPath)
 }
 
-func (s *Server) handlePDFView(c *gin.Context) {
+func (s *gradingSession) handlePDFView(c *gin.Context) {
 	html := s.buildHTMLHead()
 	html += s.renderStatRows()
 	html += s.renderStudentRows()
 	c.Data(200, "text/html; charset=utf-8", []byte(html))
 }
 
-func (s *Server) buildHTMLHead() string {
-	return `<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Grades Report</title><style>@font-face { font-family: 'Vazirmatn'; src: url('/fonts/Vazirmatn.ttf'); }body { font-family: 'Vazirmatn', Tahoma, Arial, sans-serif; padding: 20px; background: #fff; color: #000; direction: rtl; }h2 { text-align: center; color: #333; margin-bottom: 20px; }.table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: center; border: 2px solid #000; }.table th, .table td { border: 1px solid #000; padding: 6px; vertical-align: middle; }.table th { background-color: #f4f4f4; color: #000; font-weight: bold; }.stat-row th { text-align: left; padding-left: 15px; border-bottom: 1px solid #000; }.header-row th { border-top: 2px solid #000; border-bottom: 2px solid #000; }.desc-col { text-align: right; max-width: 400px; line-height: 1.6; }.flagged-cell { background-color: #FFFF00; }.table tbody tr:last-child td { border-bottom: 2px solid #000; }@media print {body { padding: 0; }.no-print { display: none; }}</style></head><body><div class="no-print" style="text-align: center; margin-bottom: 20px;"><button onclick="window.print()" style="padding: 10px 20px; font-size: 16px; cursor: pointer; background: #1f6feb; color: white; border: none; border-radius: 5px; font-family: 'Vazirmatn';">Save as PDF / Print</button></div><h2>گزارش نمرات دانشجویان</h2><table class="table"><thead>`
+func (s *gradingSession) buildHTMLHead() string {
+	return `<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Grades Report</title><style>@font-face { font-family: 'Vazirmatn'; src: url('/fonts/Vazirmatn.ttf'); }body { font-family: 'Vazirmatn', Tahoma, Arial, sans-serif; padding: 20px; background: #fff; color: #000; direction: rtl; }h2 { text-align: center; color: #333; margin-bottom: 20px; }.table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: center; border: 2px solid #000; }.table th, .table td { border: 1px solid #000; padding: 6px; vertical-align: middle; }.table th { background-color: #f4f4f4; color: #000; font-weight: bold; }.stat-row th { text-align: left; padding-left: 15px; border-bottom: 1px solid #000; }.header-row th { border-top: 2px solid #000; border-bottom: 2px solid #000; }.desc-col { text-align: right; max-width: 400px; line-height: 1.6; }.flagged-cell { background-color: #FFFF00; }.table tbody tr:last-child td { border-bottom: 2px solid #000; }@media print {body { padding: 0; }.no-print { display: none; }}</style></head><body><div class="no-print" style="text-align: center; margin-bottom: 20px;"><button onclick="window.print()" style="padding: 10px 20px; font-size: 16px; cursor: pointer; background: #1f6feb; color: white; border: none; border-radius: 5px; font-family: 'Vazirmatn';">Print / Save as PDF</button></div><h2>گزارش نمرات دانشجویان</h2><table class="table"><thead>`
 }
 
-func (s *Server) renderStatRows() string {
+func (s *gradingSession) renderStatRows() string {
 	statsData := s.dm.GetStats()["data"].(map[string]interface{})
 	html := s.renderGradedCountRow(statsData)
 	html += s.renderStatLabelRows(statsData)
 	html += "<tr class='header-row'><th>First Name</th><th>Last Name</th><th>Student ID</th>"
 	for _, q := range s.dm.Questions {
-		html += fmt.Sprintf("<th>%s</th>", q)
+		html += fmt.Sprintf("<th>%s</th>", template.HTMLEscapeString(q))
 	}
 	html += "<th>Total Score</th><th>Description</th><th>Not Submitted</th><th>Fully Graded</th><th>Flagged</th></tr></thead><tbody>"
 	return html
 }
 
-func (s *Server) renderGradedCountRow(statsData map[string]interface{}) string {
+func (s *gradingSession) renderGradedCountRow(statsData map[string]interface{}) string {
 	html := "<tr class='stat-row'><th colspan='3'>Graded Count</th>"
 	for _, q := range s.dm.Questions {
 		val := statsData[q].(map[string]float64)["count"]
@@ -272,7 +346,7 @@ func (s *Server) renderGradedCountRow(statsData map[string]interface{}) string {
 	return html
 }
 
-func (s *Server) renderStatLabelRows(statsData map[string]interface{}) string {
+func (s *gradingSession) renderStatLabelRows(statsData map[string]interface{}) string {
 	html := ""
 	labels := []string{"Mean", "Median", "Max", "Min"}
 	keys := []string{"avg", "med", "max", "min"}
@@ -288,7 +362,7 @@ func (s *Server) renderStatLabelRows(statsData map[string]interface{}) string {
 	return html
 }
 
-func (s *Server) renderStudentRows() string {
+func (s *gradingSession) renderStudentRows() string {
 	html := ""
 	for _, st := range s.dm.Students {
 		html += s.renderStudentRow(st)
@@ -297,13 +371,13 @@ func (s *Server) renderStudentRows() string {
 	return html
 }
 
-func (s *Server) renderStudentRow(st *models.Student) string {
+func (s *gradingSession) renderStudentRow(st *models.Student) string {
 	html := "<tr>"
 	flagClass := ""
 	if st.Flagged {
 		flagClass = " class='flagged-cell'"
 	}
-	html += fmt.Sprintf("<td%s>%s</td><td%s>%s</td><td%s>%s</td>", flagClass, st.Name, flagClass, st.Surname, flagClass, st.ID)
+	html += fmt.Sprintf("<td%s>%s</td><td%s>%s</td><td%s>%s</td>", flagClass, template.HTMLEscapeString(st.Name), flagClass, template.HTMLEscapeString(st.Surname), flagClass, template.HTMLEscapeString(st.ID))
 	for _, q := range s.dm.Questions {
 		if st.NotSubmitted {
 			html += "<td></td>"
@@ -320,7 +394,7 @@ func (s *Server) renderStudentRow(st *models.Student) string {
 	} else {
 		html += "<td></td>"
 	}
-	desc := strings.ReplaceAll(st.Description, "\n", "<br>")
+	desc := strings.ReplaceAll(template.HTMLEscapeString(st.Description), "\n", "<br>")
 	desc = strings.ReplaceAll(desc, "\\n", "<br>")
 	html += fmt.Sprintf("<td class='desc-col'>%s</td>", desc)
 	if st.NotSubmitted {

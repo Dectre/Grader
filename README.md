@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/Go-1.21+-00ADD8?style=flat-square&logo=go&logoColor=white"/>
+  <img src="https://img.shields.io/badge/Go-1.26.5+-00ADD8?style=flat-square&logo=go&logoColor=white"/>
   <img src="https://img.shields.io/badge/Gin-Web_Framework-blue?style=flat-square"/>
   <img src="https://img.shields.io/github/v/release/Dectre/Grader?style=flat-square&color=green"/>
   <img src="https://img.shields.io/github/license/Dectre/Grader?style=flat-square"/>
@@ -142,12 +142,16 @@ Network access is disabled until authenticated device pairing is available.
 
 ### For Developers
 
-Requires **Go 1.21+**.
+Requires **Go 1.26.5+**. Use Node 24 or newer for the UI tests only.
 
 ```bash
 git clone https://github.com/Dectre/Grader.git
 cd Grader
-go mod tidy
+go mod download
+go mod verify
+go test -count=1 ./...
+go vet ./...
+node --test tests/*.test.mjs
 
 # Build
 go build -o Grader.exe          # Windows
@@ -165,6 +169,12 @@ Run it:
 ---
 
 ## 🗃️ Input Files
+
+Preview checks the entire UTF-8 input (8 MiB maximum) before applying it.
+Cancel leaves the assignment unchanged. A validation error identifies the
+first problem row. Once reports exist, use a separate assignment for changed
+inputs. The previous input is retained beside the new one with a .bak suffix.
+English First name, Last name and Username are also supported.
 
 ### `students.csv`
 Moodle's student export format. Must have these columns (UTF-8 with or without BOM):
@@ -185,12 +195,20 @@ Question,Max Grade
 سوال ۳,50
 ```
 
+### PDF limits
+
+Use PDF files of at most 32 MiB each. Each archive may contain up to 2,000
+entries. The request and expanded PDF batch are each capped at 256 MiB.
+Grader checks the PDF header and trailer and refuses filename collisions.
+A failed batch removes its own newly written files. Check the folder if
+cleanup is interrupted. Keep originals backed up separately.
+
 ### PDFs
 Two ways to import:
-- **Bulk zip upload** (recommended): upload the Moodle zip; each PDF is renamed after its parent folder.
+- **Bulk zip upload** (recommended): upload the Moodle zip; the parent folder and filename are retained in each imported name.
 - **Multiple PDFs**: drop several PDFs at once.
 
-The app matches each PDF to a student by searching the filename for the student's first and last name (ignoring spaces, underscores, and ZWNJ characters).
+Use an exact student ID such as `0003.pdf` or a unique full name. The matcher normalizes Persian and Arabic letter variants, case and spacing. It leaves ambiguous names, conflicting identifiers and multiple candidates unassigned for review. Moodle participant numbers are separate from student IDs.
 
 ---
 
@@ -219,6 +237,54 @@ The `index.html`, `select.html`, and `fonts/` are **embedded** into the binary v
 
 ---
 
+## Registry upgrade and recovery
+
+Back up the entire Assignments directory before upgrading. On first read,
+legacy entries receive random stable IDs and retain their original folders.
+The original registry is kept as assignments.json.legacy and the previous
+revision as assignments.json.bak. Renaming changes the title only. New API
+clients select by ID. Archive hides a record without deleting any files.
+
+To restore an archived assignment, stop Grader, copy the folder and registry,
+remove the archived field on that ID in assignments.json, check for duplicate
+titles and restart. For rollback to a previous binary restore the entire
+pre-upgrade backup. Do not mix registry versions or rename folders by hand.
+
+## Saving and recovery
+
+A submission is confirmed only after the CSV snapshot is replaced. Save + Next
+keeps the form open on failure. If Excel is locked, the grade is still saved.
+Close the workbook and click Excel to rebuild it, including any recent flags.
+Flag changes update CSV immediately and appear on the next Excel export.
+
+If the snapshot is damaged, stop Grader, copy the entire assignment to a safe
+location and inspect output/grades.csv.bak. This is the previous snapshot and
+may omit the most recent edit. Restore a verified copy as output/grades.csv,
+keeping the original roster and rubric, and reopen to check grades. The format
+is unchanged. Restore the entire backup to roll back.
+
+### Workbook-only recovery
+
+When neither grades.csv nor its backup exists, Grader reads the legacy
+grades.xlsx layout (questions in row 1, identity headers in row 7).
+It recomputes totals from marks and treats explicit absence or numeric marks,
+including zero, as recorded submissions. An empty row remains pending.
+A comment alone has ambiguous status. Review the original and restore a
+verified CSV in that case. Opening never regenerates the source workbook.
+Back up the original before saving or exporting again.
+
+## Sample data and upgrades
+
+Back up Assignments, PDFs, Data and output outside the checkout **before pulling**.
+Git can remove previously tracked examples on update. This change only removes
+them from the current tree. Older revisions still contain them. Restore your
+own backup to a private working directory if needed. Never commit live data.
+
+Use the synthetic CSVs in `testdata/` to create HW9 and HW10 in a disposable
+working directory. Use identical copies of a blank PDF named 0001.pdf through
+0004.pdf. Leave 0005 without a file. Run `node --test tests/privacy.test.mjs`
+from a checkout to verify the sample order and Git exclusions.
+
 ## 🧪 Testing the Workflow
 
 1. Run the app → browser opens.
@@ -237,7 +303,7 @@ The `index.html`, `select.html`, and `fonts/` are **embedded** into the binary v
 |---|---|
 | **"Port 8080 already in use"** | Grader will choose a free port. Use the printed address. |
 | **PDF not matching a student** | Ensure the PDF filename contains both the first and last name. Spaces and underscores are ignored. |
-| **Excel file locked** | Close `grades.xlsx` in Excel before submitting new grades — the app writes to it on every save. |
+| **Excel file locked** | Close `grades.xlsx` and click Excel to regenerate it from saved grades. |
 | **Theme or settings lost** | Settings are stored in `localStorage`. Clearing browser data resets them. |
 | **Assignment disappeared** | Only directories with a `Data/` subfolder are auto-imported. Check `Assignments/assignments.json`. |
 

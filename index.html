@@ -240,8 +240,8 @@
             </div>
         </div>
         <div style="display:flex;gap:10px;">
-            <button class="btn btn-submit" style="background-color:#238636;" onclick="window.open('/api/download/grades','_blank')">⬇️ Excel</button>
-            <button class="btn btn-submit" onclick="window.open('/api/download/pdf_view','_blank')">📄 Grades PDF/View</button>
+            <button class="btn btn-submit" style="background-color:#238636;" onclick="window.open(api + '/download/grades','_blank')">⬇️ Excel</button>
+            <button class="btn btn-submit" onclick="window.open(api + '/download/pdf_view','_blank')">📄 Print / Save as PDF</button>
             <button class="btn" onclick="togglePDF()">👁️ Hide/Show PDF</button>
             <button class="btn" onclick="openPDFTab()">↗️ Open in New Tab</button>
             <button class="btn" onclick="toggleStats()">📊 Stats</button>
@@ -296,6 +296,7 @@
 
             <div class="btn-row" style="margin-top: auto;">
                 <button class="btn btn-clear" onclick="clearInputs()">Clear</button>
+                <div id="saveMessage" role="status" aria-live="polite"></div>
                 <button class="btn btn-submit" id="btnSubmit" onclick="submitGrade()">Submit</button>
             </div>
             <div class="btn-row">
@@ -341,11 +342,14 @@
     </div>
 
     <script>
+        const assignment = new URLSearchParams(location.search).get('assignment');
+        const api = '/api/v1/assignments/' + encodeURIComponent(assignment);
         const state = {
+            loadId: 0,
             appData: { questions: [], max_grades: [], students: [], stats: {} },
             currentIndex: 0,
-            sessionEdits: {},
-            lockStates: {},
+            sessionEdits: Object.create(null),
+            lockStates: Object.create(null),
             isDescLocked: false,
         };
 
@@ -450,14 +454,20 @@
         }
 
         async function toggleFlag() {
+            if (state.loading || state.saving) return;
             const student = currentStudent();
             const newState = !student.flagged;
-            const res = await fetch(`/api/student/${student.id}/flag`, {
+            const res = await fetch(`${api}/student/${encodeURIComponent(student.id)}/flag`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'If-Match': student.revision },
                 body: JSON.stringify({ flagged: newState })
             });
+            if (!res.ok) {
+                setText('saveMessage', 'Flag was not saved. Please retry.');
+                return;
+            }
             if (res.ok) {
+                student.revision = res.headers.get('ETag');
                 student.flagged = newState;
                 updateFlagButton();
                 updateDropdown();
@@ -467,7 +477,8 @@
         async function initApp() {
             applySavedTheme();
             applySidebarWidth();
-            const res = await fetch('/api/init');
+            const res = await fetch(api + '/init');
+            if (!res.ok) { location.href = '/'; return; }
             state.appData = await res.json();
             buildForm();
             updateDropdown();
@@ -482,24 +493,27 @@
             formArea.innerHTML = '';
             state.appData.questions.forEach((q, i) => {
                 const maxG = state.appData.max_grades[i];
-                formArea.innerHTML += `
-                    <div class="q-row">
-                        <span style="font-size: 14px;">${q} (out of ${maxG}):</span>
-                        <div style="display: flex; align-items: center; gap: 5px;">
-                            <button class="max-btn" onclick="setMax('${q}', ${maxG})">Max</button>
-                            <input type="number" step="0.25" min="0" max="${maxG}" class="q-input" id="q_${q}" oninput="clampValue(this, ${maxG}); inputChanged()">
-                            <button class="lock-btn" id="lock_${q}" onclick="toggleLock('${q}')">🔓</button>
-                        </div>
-                    </div>
-                `;
+                const row = document.createElement('div');
+                row.className = 'q-row';
+                const label = document.createElement('label');
+                label.textContent = `${q} (out of ${maxG}):`;
+                label.htmlFor = 'q_' + q;
+                const controls = document.createElement('div');
+                controls.style.cssText = 'display:flex;align-items:center;gap:5px';
+                const max = document.createElement('button');
+                max.className = 'max-btn';
+                max.textContent = 'Max';
+                max.onclick = () => setMax(q, maxG);
+                const input = document.createElement('input');
+                Object.assign(input, { id: label.htmlFor, type: 'number', step: 'any', min: 0,
+                    max: maxG, className: 'q-input', oninput: inputChanged });
+                const lock = document.createElement('button');
+                Object.assign(lock, { id: 'lock_' + q, className: 'lock-btn', textContent: '🔓' });
+                lock.onclick = () => toggleLock(q);
+                controls.append(max, input, lock);
+                row.append(label, controls);
+                formArea.append(row);
             });
-        }
-
-        function clampValue(input, maxVal) {
-            if (input.value === "") return;
-            let val = parseFloat(input.value);
-            if (val > maxVal) input.value = maxVal;
-            if (val < 0) input.value = 0;
         }
 
         function studentStatusText(s) {
@@ -515,13 +529,14 @@
             state.appData.students.forEach(s => {
                 const icon = s.has_pdf ? "📄" : "❌";
                 const flagIcon = s.flagged ? "🚩 " : "";
-                select.innerHTML += `<option value="${s.index}">${flagIcon}${icon} | ${studentStatusText(s)} | ${s.name} ${s.surname}</option>`;
+                select.add(new Option(`${flagIcon}${icon} | ${studentStatusText(s)} | ${s.name} ${s.surname}`, s.index));
             });
             select.value = state.currentIndex;
         }
 
         async function fetchStudentData(student) {
-            const res = await fetch(`/api/student/${student.id}`);
+            const res = await fetch(`${api}/student/${encodeURIComponent(student.id)}`);
+            if (!res.ok) throw new Error('Student unavailable');
             return await res.json();
         }
 
@@ -551,31 +566,54 @@
             el('txtComments').disabled = !!store.desc;
         }
 
-        async function loadStudent(idx) {
-            state.currentIndex = parseInt(idx);
-            const student = currentStudent();
-            renderStudentInfo(student);
-
-            let grades, desc, notSub;
-            if (hasSessionEdit(student.id)) {
-                grades = state.sessionEdits[student.id].grades;
-                desc = state.sessionEdits[student.id].comments;
-                notSub = state.sessionEdits[student.id].not_submitted;
-            } else {
-                const data = await fetchStudentData(student);
-                grades = data.grades;
-                desc = data.description;
-                notSub = data.not_submitted;
-                student.is_submitted = data.is_submitted;
-                student.fully_graded = data.fully_graded;
-                student.flagged = data.flagged;
+        function setLoading(value) {
+            state.loading = value;
+            el('btnSubmit').disabled = value || !!state.saving;
+            for (const id of ['formArea', 'cbNotSubmitted', 'txtComments', 'btnUploadPdf', 'btnFlag']) {
+                el(id).inert = value;
             }
+        }
 
-            applyGradesToForm(student, grades, desc, notSub);
-            refreshLockUI();
-            updatePdfVisibility();
-            updateStatusLabel();
-            updateFlagButton();
+        async function loadStudent(idx) {
+            const loadId = ++state.loadId;
+            state.abort?.abort();
+            state.abort = new AbortController();
+            const { signal } = state.abort;
+            state.currentIndex = Number(idx);
+            const student = currentStudent();
+            setLoading(true);
+            renderStudentInfo(student);
+            el('pdfViewer').style.display = 'none';
+            el('noPdfOverlay').style.display = 'none';
+            if (state.pdfURL) URL.revokeObjectURL(state.pdfURL);
+            state.pdfURL = null;
+            const draft = state.sessionEdits[student.id];
+            try {
+                const data = draft || await fetchStudentData(student);
+                if (loadId !== state.loadId) return;
+                if (student.has_pdf) {
+                    const res = await fetch(`${api}/pdf/${encodeURIComponent(student.id)}`, { signal });
+                    if (!res.ok) throw new Error('Document unavailable');
+                    const pdf = await res.blob();
+                    if (loadId !== state.loadId) return;
+                    state.pdfURL = URL.createObjectURL(pdf);
+                }
+                if (!draft) {
+                    student.revision = data.revision;
+                    student.is_submitted = data.is_submitted;
+                    student.not_submitted = data.not_submitted;
+                    student.fully_graded = data.fully_graded;
+                    student.flagged = data.flagged;
+                }
+                applyGradesToForm(student, data.grades, draft ? draft.comments : data.description, data.not_submitted);
+                refreshLockUI();
+                updatePdfVisibility();
+                updateStatusLabel();
+                updateFlagButton();
+                setLoading(false);
+            } catch {
+                if (loadId === state.loadId) setText('saveMessage', 'Loading failed. Reselect the student or reopen the assignment.');
+            }
         }
 
         function updatePdfVisibility() {
@@ -585,7 +623,7 @@
             const noPdfOverlay = el('noPdfOverlay');
 
             if (student.has_pdf) {
-                const targetSrc = `/api/pdf/${student.id}`;
+                const targetSrc = state.pdfURL;
                 if (pdfViewer.getAttribute('src') !== targetSrc) pdfViewer.setAttribute('src', targetSrc);
                 pdfViewer.style.display = 'block';
                 noPdfOverlay.style.display = 'none';
@@ -604,17 +642,20 @@
             const student = currentStudent();
             const formData = new FormData();
             formData.append('file', file);
-            const res = await fetch(`/api/student/${student.id}/upload`, { method: 'POST', body: formData });
+            const res = await fetch(`${api}/student/${encodeURIComponent(student.id)}/upload`, { method: 'POST', headers: { 'If-Match': student.revision }, body: formData });
             if (res.ok) {
+                student.revision = res.headers.get('ETag');
                 student.has_pdf = true;
                 updateDropdown();
-                loadStudent(state.currentIndex);
+                if (student === currentStudent()) loadStudent(state.currentIndex);
+            } else {
+                setText('saveMessage', 'Upload failed. Recheck the file and student.');
             }
             event.target.value = '';
         }
 
         function readFormGrades() {
-            const grades = {};
+            const grades = Object.create(null);
             let total = 0;
             state.appData.questions.forEach(q => {
                 const raw = getVal(`q_${q}`).trim();
@@ -630,6 +671,7 @@
         }
 
         function inputChanged() {
+            if (state.loading) return;
             const student = currentStudent();
             const { grades, total } = readFormGrades();
             state.sessionEdits[student.id] = {
@@ -677,25 +719,51 @@
             updateFgBadge();
         }
 
-        async function submitGrade() {
+        async function submitGrade(advance = false) {
+            if (state.saving || state.loading) return;
             const student = currentStudent();
+            for (const q of state.appData.questions) {
+                const input = el('q_' + q);
+                if (input.validity && !input.validity.valid) {
+                    input.reportValidity();
+                    return;
+                }
+            }
             if (!hasSessionEdit(student.id)) inputChanged();
             const payload = state.sessionEdits[student.id];
-
-            const res = await fetch(`/api/student/${student.id}/submit`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload),
-            });
-            if (res.ok) {
+            const startedOn = state.loadId;
+            state.saving = true;
+            el('btnSubmit').disabled = true;
+            setText('saveMessage', 'Saving…');
+            try {
+                const res = await fetch(`${api}/student/${encodeURIComponent(student.id)}/submit`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'If-Match': student.revision },
+                    body: JSON.stringify(payload),
+                });
                 const data = await res.json();
+                if (!res.ok || data.status !== 'success') {
+                    setText('saveMessage', data.error || 'Save failed. Please retry.');
+                    return;
+                }
+                student.revision = res.headers.get('ETag');
                 state.appData.stats = data.stats;
                 student.is_submitted = true;
                 student.not_submitted = payload.not_submitted;
                 student.fully_graded = payloadFullyGraded(payload);
-                delete state.sessionEdits[student.id];
-                el('btnSubmit').innerText = "Saved!";
-                setTimeout(() => { updateStatusLabel(); updateDropdown(); renderStats(); }, 1000);
+                const unchanged = state.sessionEdits[student.id] === payload;
+                if (unchanged) delete state.sessionEdits[student.id];
+                setText('saveMessage', data.report_error || (unchanged ? 'Saved.' : 'Newer edits are unsaved.'));
+                updateDropdown();
+                renderStats();
+                if (currentStudent() !== student || !unchanged || startedOn !== state.loadId) return;
+                updateStatusLabel();
+                if (advance) goNext();
+            } catch {
+                setText('saveMessage', 'Save unconfirmed. Check the connection and retry.');
+            } finally {
+                state.saving = false;
+                el('btnSubmit').disabled = !!state.loading;
             }
         }
 
@@ -756,7 +824,7 @@
 
         function openPDFTab() {
             const student = currentStudent();
-            if (student.has_pdf) window.open(`/api/pdf/${student.id}`, '_blank');
+            if (student.has_pdf) window.open(`${api}/pdf/${encodeURIComponent(student.id)}`, '_blank');
         }
 
         function toggleSearch() {
@@ -766,7 +834,7 @@
         }
 
         function matchesQuery(s, query) {
-            return s.name.toLowerCase().includes(query) ||
+            return (s.name + " " + s.surname).toLowerCase().includes(query) ||
                 s.surname.toLowerCase().includes(query) ||
                 s.id.includes(query);
         }
@@ -796,25 +864,23 @@
         }
 
         function renderStats() {
-            const html = Object.keys(state.appData.stats.data).map(col => `
-                <div class="stat-card">
-                    <div class="text-blue" style="font-weight: bold; margin-bottom: 4px;">${col}</div>
-                    <div style="display: flex; justify-content: space-between; font-size: 12px;">
-                        <span>Avg: ${state.appData.stats.data[col].avg}</span>
-                        <span>Med: ${state.appData.stats.data[col].med}</span>
-                    </div>
-                    <div style="display: flex; justify-content: space-between; font-size: 12px;">
-                        <span>Max: ${state.appData.stats.data[col].max}</span>
-                        <span>Min: ${state.appData.stats.data[col].min}</span>
-                    </div>
-                </div>
-            `).join('');
-            el('statsContent').innerHTML = html;
+            const area = el('statsContent');
+            area.replaceChildren();
+            for (const [question, stats] of Object.entries(state.appData.stats.data)) {
+                const card = document.createElement('div');
+                card.className = 'stat-card';
+                const title = document.createElement('strong');
+                title.className = 'text-blue';
+                title.textContent = question;
+                const detail = document.createElement('div');
+                detail.textContent = `Count: ${stats.count} · Avg: ${stats.avg} · Med: ${stats.med} · Max: ${stats.max} · Min: ${stats.min}`;
+                card.append(title, detail);
+                area.append(card);
+            }
         }
 
         async function switchAssignment() {
             if (!confirm("Switch assignment? Unsaved changes will be lost.")) return;
-            await fetch('/api/switch', { method: 'POST' });
             location.href = '/';
         }
 
@@ -863,7 +929,7 @@
         }
 
         function storeFor(id) {
-            if (!state.lockStates[id]) state.lockStates[id] = {};
+            if (!state.lockStates[id]) state.lockStates[id] = Object.create(null);
             return state.lockStates[id];
         }
 
@@ -913,6 +979,12 @@
                 return;
             }
 
+            if (e.isComposing) return;
+            if (e.ctrlKey && e.key === 'Enter') {
+                e.preventDefault();
+                if (!e.repeat) submitGrade(e.shiftKey);
+                return;
+            }
             if (typing && a.classList.contains('q-input')) {
                 if (e.key === 'Enter') { e.preventDefault(); moveField(e.shiftKey ? -1 : 1); return; }
                 if (e.key === 'ArrowDown') { e.preventDefault(); moveField(1); return; }
@@ -921,12 +993,6 @@
 
             if (typing) return;
 
-            if (e.ctrlKey && e.key === 'Enter') {
-                e.preventDefault();
-                if (e.shiftKey) submitGrade().then(() => goNext());
-                else submitGrade();
-                return;
-            }
             if (e.ctrlKey && e.shiftKey && e.code === 'KeyL') { e.preventDefault(); toggleLockAll(); return; }
 
             if (e.key === 'PageDown') { e.preventDefault(); goNext(); return; }

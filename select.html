@@ -129,7 +129,7 @@ let assignments = [];
 let sortKey = localStorage.getItem('grader-sort-key') || 'name';
 let sortDir = localStorage.getItem('grader-sort-dir') || 'asc';
 let lastSelected = localStorage.getItem('grader-last-assignment') || '';
-let setupName = '';
+let setupName = '', setupTitle = '';
 let editorKind = '';
 
 function applySavedTheme() {
@@ -190,6 +190,7 @@ function log(msg, type) {
 async function load() {
     const res = await fetch('/api/assignments');
     const data = await res.json();
+    if (!res.ok) return log(data.error, 'err');
     assignments = data.assignments || [];
     render();
 }
@@ -211,7 +212,12 @@ function render() {
         const m = (a.modified_at || a.created_at) ? new Date(a.modified_at || a.created_at).toLocaleDateString() : '';
 
         const left = document.createElement('div');
-        left.innerHTML = '<div>' + a.name + star + '</div><div class="sub">🎂 ' + c + ' · ✏️ ' + m + '</div>';
+        const title = document.createElement('div');
+        title.textContent = a.name + star;
+        const dates = document.createElement('div');
+        dates.className = 'sub';
+        dates.textContent = '🎂 ' + c + ' · ✏️ ' + m;
+        left.append(title, dates);
 
         const right = document.createElement('div');
         right.style.cssText = 'display:flex;gap:6px;align-items:center;';
@@ -221,7 +227,7 @@ function render() {
         ren.onclick = (e) => { e.stopPropagation(); renameAssignment(a.name); };
 
         const del = document.createElement('button');
-        del.className = 'icon-btn'; del.innerText = '🗑️'; del.title = 'Delete';
+        del.className = 'icon-btn'; del.innerText = '🗑️'; del.title = 'Archive';
         del.onclick = (e) => { e.stopPropagation(); deleteAssignment(a.name); };
 
         const gear = document.createElement('button');
@@ -243,15 +249,21 @@ function render() {
     });
 }
 
+function assignmentID(name) {
+    return assignments.find(item => item.name === name)?.id;
+}
+
 async function select(name) {
-    const res = await fetch('/api/select', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+    const id = assignmentID(name);
+    const res = await fetch('/api/select', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
     const data = await res.json();
+    if (!res.ok) return log(data.error || 'Cannot open assignment.', 'err');
     if (data.status === 'needs_setup') {
         log('Files missing for "' + name + '". Use ⚙️ to upload/edit rubric & students, then select again.', 'err');
     } else {
         localStorage.setItem('grader-last-assignment', name);
         lastSelected = name;
-        location.href = '/';
+        location.href = '/?assignment=' + encodeURIComponent(id);
     }
 }
 
@@ -259,14 +271,15 @@ async function createNew() {
     const name = document.getElementById('newName').value.trim();
     if (!name) { log('Please enter a name first.', 'err'); return; }
     const res = await fetch('/api/assignments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
-    if (res.status === 409) { log('⚠️ "' + name + '" already exists. Pick a different name.', 'err'); return; }
+    if (!res.ok) return log((await res.json()).error, 'err');
     document.getElementById('newName').value = '';
     log('✅ "' + name + '" created. Select it to start grading.', 'ok');
     load();
 }
 
 function openSetup(name) {
-    setupName = name;
+    setupName = assignmentID(name);
+    setupTitle = name;
     document.getElementById('setupTitle').innerText = 'Setup: ' + name;
     document.getElementById('setupOverlay').style.display = 'flex';
     closeEditor();
@@ -274,13 +287,30 @@ function openSetup(name) {
 function closeSetup() { document.getElementById('setupOverlay').style.display = 'none'; }
 function closeEditor() { document.getElementById('editorBox').style.display = 'none'; }
 
-function uploadKind(kind, input) {
-    const file = input.files[0];
-    if (!file) return;
+async function importCSV(kind, options, suffix = '') {
+    const url = `/api/assignment/${setupName}/files/${kind}${suffix}`;
+    const title = setupTitle;
+    try {
+        const preview = await fetch(url + '?preview=1', options);
+        const data = await preview.json();
+        if (!preview.ok) throw new Error(data.error);
+        if (!confirm(`${title} / ${kind}: ${data.accepted} valid rows, 0 rejected. Apply?`)) return false;
+        const result = await fetch(url, options);
+        if (!result.ok) throw new Error((await result.json()).error);
+        log(`${title}: saved ${kind}.csv`, 'ok');
+        return true;
+    } catch (error) {
+        alert(error.message);
+        return false;
+    }
+}
+
+async function uploadKind(kind, input) {
+    if (!input.files.length) return;
     const fd = new FormData();
-    fd.append('file', file);
-    fetch(`/api/assignment/${setupName}/files/${kind}`, { method: 'POST', body: fd })
-        .then(() => { log('✅ ' + kind + '.csv uploaded for "' + setupName + '".', 'ok'); input.value = ''; });
+    fd.append('file', input.files[0]);
+    await importCSV(kind, { method: 'POST', body: fd });
+    input.value = '';
 }
 
 async function editKind(kind) {
@@ -294,13 +324,11 @@ async function editKind(kind) {
 
 async function saveEditor() {
     const content = document.getElementById('editorText').value;
-    await fetch(`/api/assignment/${setupName}/files/${editorKind}/text`, {
+    if (await importCSV(editorKind, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content })
-    });
-    log('✅ ' + editorKind + '.csv saved for "' + setupName + '".', 'ok');
-    closeEditor();
+    }, '/text')) closeEditor();
 }
 
 function uploadPDFs(input) {
@@ -309,13 +337,13 @@ function uploadPDFs(input) {
     for (const f of input.files) fd.append('files', f);
     fetch(`/api/assignment/${setupName}/pdfs`, { method: 'POST', body: fd })
         .then(r => r.json())
-        .then(d => { log('✅ ' + (d.added || 0) + ' PDF(s) added to "' + setupName + '".', 'ok'); input.value = ''; });
+        .then(d => { if (d.error) { alert(d.error); input.value = ''; return; } log('✅ ' + (d.added || 0) + ' PDF(s) added to "' + setupTitle + '".', 'ok'); input.value = ''; });
 }
 
 async function renameAssignment(name) {
     const newName = prompt('Rename "' + name + '" to:', name);
     if (!newName || newName.trim() === '' || newName.trim() === name) return;
-    const res = await fetch(`/api/assignment/${encodeURIComponent(name)}/rename`, {
+    const res = await fetch(`/api/assignment/${encodeURIComponent(assignmentID(name))}/rename`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: newName.trim() })
@@ -326,10 +354,11 @@ async function renameAssignment(name) {
 }
 
 async function deleteAssignment(name) {
-    if (!confirm('Delete "' + name + '" and ALL its files (PDFs, Data, output)? This cannot be undone.')) return;
-    await fetch(`/api/assignment/${encodeURIComponent(name)}/delete`, { method: 'POST' });
+    if (!confirm('Archive "' + name + '" and hide its grades and PDFs? All files stay on disk.')) return;
+    const res = await fetch(`/api/assignment/${encodeURIComponent(assignmentID(name))}/delete`, { method: 'POST' });
+    if (!res.ok) return log('Archive failed.', 'err');
     if (lastSelected === name) { localStorage.removeItem('grader-last-assignment'); lastSelected = ''; }
-    log('🗑️ "' + name + '" deleted.', 'ok');
+    log('🗑️ "' + name + '" archived.', 'ok');
     load();
 }
 
