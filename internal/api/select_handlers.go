@@ -89,7 +89,7 @@ func (s *Server) handleSelectAssignment(c *gin.Context) {
 		return
 	}
 	if dm == nil {
-		c.JSON(409, gin.H{"error": "Cannot read the assignment. Check the roster, rubric, grades and PDF links before continuing."})
+		c.JSON(409, gin.H{"error": "Cannot read the assignment. Check the roster, rubric, grade storage and PDF links before continuing."})
 		return
 	}
 	s.sessions[body.ID] = newSession(dm)

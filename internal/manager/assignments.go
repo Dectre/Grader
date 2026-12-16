@@ -75,13 +75,17 @@ func saveRegistry(r registry) error {
 	})
 }
 
-func loadRegistry() (registry, error) {
+func loadRegistry() (registry, error) { return readRegistry(true) }
+
+func readRegistry(writeUpgrade bool) (registry, error) {
 	var r registry
 	if err := rejectLink(assignmentsDir); err != nil {
 		return r, err
 	}
-	if err := os.MkdirAll(assignmentsDir, 0700); err != nil {
-		return r, err
+	if writeUpgrade {
+		if err := os.MkdirAll(assignmentsDir, 0700); err != nil {
+			return r, err
+		}
 	}
 	if err := rejectLink(registryPath()); err != nil {
 		return r, err
@@ -133,7 +137,7 @@ func loadRegistry() (registry, error) {
 			names[key] = true
 		}
 	}
-	if migrate {
+	if migrate && writeUpgrade {
 		if data != nil {
 			// A permanent pre-migration copy survives later rolling backups.
 			f, err := os.OpenFile(registryPath()+".legacy", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)

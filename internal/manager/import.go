@@ -110,6 +110,14 @@ func readInput(dir, kind string) ([][]string, error) {
 }
 
 func ImportCSV(root, kind string, data []byte, preview bool) (int, error) {
+	active, err := newManager(root).sqliteActive()
+	if err != nil {
+		return 0, err
+	}
+	if active {
+		return 0, errors.New("this assignment uses SQLite; roll back before changing the roster or rubric")
+	}
+
 	rows, err := parseInput(kind, bytes.NewReader(data))
 	if err != nil {
 		return 0, err

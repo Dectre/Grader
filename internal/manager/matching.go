@@ -50,6 +50,9 @@ func (dm *DataManager) matchDocuments() error {
 		}
 	}
 	entries, err := os.ReadDir(dm.PDFDir)
+	if os.IsNotExist(err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

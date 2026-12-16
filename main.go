@@ -2,6 +2,7 @@ package main
 
 import (
 	"embed"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"grader/internal/api"
+	"grader/internal/manager"
 )
 
 //go:embed index.html
@@ -67,6 +69,8 @@ func run() error {
 	lanHost := flag.String("lan-host", "", "DNS name in the TLS certificate (defaults to the LAN IP)")
 	lanCert := flag.String("lan-cert", "", "path to the LAN TLS certificate chain")
 	lanKey := flag.String("lan-key", "", "path to the LAN TLS private key")
+	sqliteAction := flag.String("sqlite", "", "assignment storage migration: preview, apply or rollback")
+	assignment := flag.String("assignment", "", "assignment name or ID for -sqlite")
 	flag.Parse()
 	if *lanAddress != "" && (*lanCert == "" || *lanKey == "") {
 		return fmt.Errorf("LAN requires -lan-cert and -lan-key")
@@ -93,6 +97,17 @@ func run() error {
 	}
 	defer lock.Close()
 	if err = os.Chdir(dir); err != nil {
+		return err
+	}
+	if *sqliteAction != "" {
+		report, err := manager.MigrateSQLite(*sqliteAction, *assignment)
+		if report.Assignment != "" {
+			encoder := json.NewEncoder(os.Stdout)
+			encoder.SetIndent("", "  ")
+			if printErr := encoder.Encode(report); printErr != nil {
+				return printErr
+			}
+		}
 		return err
 	}
 	ln, err := listenLocal(*port)
