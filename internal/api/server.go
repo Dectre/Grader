@@ -64,6 +64,8 @@ func (s *Server) setupRoutes() {
 	grading.GET("/init", s.scoped((*gradingSession).handleInit))
 	grading.GET("/student/:id", s.scoped((*gradingSession).handleGetStudent))
 	grading.POST("/student/:id/draft", s.scoped((*gradingSession).handleDraft))
+	grading.GET("/student/:id/history", s.scoped((*gradingSession).handleHistory))
+	grading.POST("/student/:id/history", s.scoped((*gradingSession).handleHistoryAction))
 	grading.POST("/student/:id/submit", s.scoped((*gradingSession).handleSubmit))
 	grading.POST("/student/:id/flag", s.scoped((*gradingSession).handleFlag))
 	grading.POST("/student/:id/upload", s.scoped((*gradingSession).handleUpload))
@@ -165,12 +167,13 @@ func (s *gradingSession) handleGetStudent(c *gin.Context) {
 	data := gin.H{
 		"draft": draft, "draft_base": s.draftBase(st),
 		"grades": st.Grades, "revision": s.revisions[id],
-		"has_pdf":       st.HasPDF,
-		"description":   st.Description,
-		"not_submitted": st.NotSubmitted,
-		"is_submitted":  st.IsSubmitted,
-		"fully_graded":  st.FullyGraded,
-		"flagged":       st.Flagged,
+		"has_pdf":           st.HasPDF,
+		"history_available": s.dm.HasGradeHistory(),
+		"description":       st.Description,
+		"not_submitted":     st.NotSubmitted,
+		"is_submitted":      st.IsSubmitted,
+		"fully_graded":      st.FullyGraded,
+		"flagged":           st.Flagged,
 	}
 	if draftErr != nil {
 		data["draft_error"] = "Could not read the previous draft."
@@ -189,8 +192,13 @@ func (s *gradingSession) handleSubmit(c *gin.Context) {
 		Grades       map[string]any `json:"grades"`
 		Comments     *string        `json:"comments"`
 		NotSubmitted *bool          `json:"not_submitted"`
+		Reason       string         `json:"reason"`
 	}
 	if !decodeChange(c, &body) {
+		return
+	}
+	if len(body.Reason) > 500 {
+		c.JSON(422, gin.H{"error": "Keep the reason within 500 bytes."})
 		return
 	}
 	if body.Grades == nil {
@@ -226,7 +234,7 @@ func (s *gradingSession) handleSubmit(c *gin.Context) {
 			return
 		}
 	}
-	if err := s.dm.SaveGrade(id, body.Grades, body.Comments, body.NotSubmitted); err != nil {
+	if err := s.dm.SaveGradeAs(id, body.Grades, body.Comments, body.NotSubmitted, auditActor(c, body.Reason, "Submitted grades")); err != nil {
 		if rejectRecordConflict(c, err) {
 			return
 		}
@@ -277,7 +285,7 @@ func (s *gradingSession) handleFlag(c *gin.Context) {
 		c.JSON(422, gin.H{"error": "Expected true or false for flagged"})
 		return
 	}
-	if err := s.dm.SetFlag(id, *body.Flagged); err != nil {
+	if err := s.dm.SetFlagAs(id, *body.Flagged, auditActor(c, "", "Changed review flag")); err != nil {
 		if rejectRecordConflict(c, err) {
 			return
 		}

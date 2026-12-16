@@ -234,6 +234,9 @@
     .document-dialog iframe { width: 100%; height: 48vh; border: 1px solid var(--border); margin: 8px 0; }
     .document-dialog .btn-row { flex-wrap: wrap; }
     .remote-grading .host-only { display: none !important; }
+    #btnGradeHistory[hidden] { display: none; }
+    #historyEvents { max-height: 46vh; overflow-y: auto; }
+    #historyEvents pre { white-space: pre-wrap; overflow-wrap: anywhere; }
     #draftComparison { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
 </style>
 </head>
@@ -294,6 +297,7 @@
                     <label style="display: flex; gap: 8px; align-items: center; font-weight: bold; cursor: pointer; margin-top: 5px;">
                         <input type="checkbox" id="cbNotSubmitted" onchange="inputChanged()"> Did Not Submit
                     </label>
+                    <button class="btn host-only" id="btnGradeHistory" type="button" onclick="openGradeHistory()" hidden>Grade history</button>
                     <button class="btn host-only" id="btnChoosePdf" onclick="openDocumentPicker()">Choose PDF</button>
                     <button class="btn btn-flag" id="btnFlag" onclick="toggleFlag()">🏳️ Flag for Review</button>
                 </div>
@@ -381,6 +385,19 @@
         <div class="btn-row">
             <button type="button" class="btn btn-submit" id="btnLinkDocument" onclick="saveDocument(false)" disabled>Link this PDF</button>
             <button type="button" class="btn" id="btnClearDocument" onclick="saveDocument(true)" disabled>Unlink PDF</button>
+            <form method="dialog"><button class="btn" type="submit">Close</button></form>
+        </div>
+    </dialog>
+    <dialog id="gradeHistory" class="document-dialog" aria-labelledby="historyTitle">
+        <h2 id="historyTitle">Grade history</h2>
+        <p id="historyStudent"></p>
+        <div id="historyStatus" role="status" aria-live="polite"></div>
+        <ol id="historyEvents"></ol>
+        <label for="historyReason">Reason for correction</label>
+        <input id="historyReason" maxlength="160" placeholder="Optional" />
+        <div class="btn-row">
+            <button type="button" class="btn" id="historyUndo" onclick="changeHistory('undo')">Undo</button>
+            <button type="button" class="btn" id="historyRedo" onclick="changeHistory('redo')">Redo</button>
             <form method="dialog"><button class="btn" type="submit">Close</button></form>
         </div>
     </dialog>
@@ -626,7 +643,7 @@
         function setLoading(value) {
             state.loading = value;
             el('btnSubmit').disabled = value || !!state.saving;
-            for (const id of ['formArea', 'cbNotSubmitted', 'txtComments', 'btnUploadPdf', 'btnChoosePdf', 'btnFlag']) {
+            for (const id of ['formArea', 'cbNotSubmitted', 'txtComments', 'btnUploadPdf', 'btnChoosePdf', 'btnGradeHistory', 'btnFlag']) {
                 el(id).inert = value;
             }
         }
@@ -670,6 +687,7 @@
                     student.fully_graded = data.fully_graded;
                     student.flagged = data.flagged;
                 }
+                el('btnGradeHistory').hidden = !data.history_available;
                 const recovered = readDraft(student, data, draft);
                 const edit = draft || recovered;
                 applyGradesToForm(student, edit ? edit.grades : data.grades, edit ? edit.comments : data.description, edit ? edit.not_submitted : data.not_submitted);
@@ -702,6 +720,88 @@
                 noPdfOverlay.style.display = 'flex';
                 setText('noPdfText', notSub ? 'Student is marked as Absent.' : 'No file uploaded for this student.');
                 el('btnUploadPdf').style.display = notSub ? 'none' : 'block';
+            }
+        }
+
+        let historyPanel;
+        el('gradeHistory')?.addEventListener('close', () => { historyPanel = null; });
+
+        async function openGradeHistory() {
+            if (state.loading || state.saving) return;
+            const student = currentStudent();
+            if (!student) return;
+            const panel = { student, revision: student.revision };
+            historyPanel = panel;
+            setText('historyStudent', student.name + ' ' + student.surname + ' (' + student.id + ')');
+            el('historyReason').value = '';
+            el('gradeHistory').showModal();
+            await refreshGradeHistory(panel);
+        }
+
+        function historySnapshotText(snapshot) {
+            const lines = Object.entries(snapshot.grades).map(([question, mark]) => question + ': ' + (mark === '' ? 'blank' : mark));
+            lines.push('Status: ' + (snapshot.absent ? 'Did not submit' : snapshot.submitted ? 'Submitted' : 'Pending'));
+            lines.push('Flag: ' + (snapshot.flagged ? 'Yes' : 'No'));
+            if (snapshot.description) lines.push('Note: ' + snapshot.description);
+            return lines.join('\n');
+        }
+
+        async function refreshGradeHistory(panel) {
+            el('historyUndo').disabled = true;
+            el('historyRedo').disabled = true;
+            const list = el('historyEvents');
+            list.replaceChildren();
+            setText('historyStatus', 'Loading history...');
+            try {
+                const response = await fetch(documentRoute(panel.student) + '/history');
+                const data = await response.json();
+                if (historyPanel !== panel) return;
+                if (!response.ok) throw new Error(data.error);
+                for (const event of [...data.events].reverse()) {
+                    const item = document.createElement('li');
+                    const details = document.createElement('details');
+                    const heading = document.createElement('summary');
+                    heading.textContent = new Date(event.recorded_at).toLocaleString() + ' | ' + event.actor + ' | ' + event.action;
+                    const entry = document.createElement('pre');
+                    entry.textContent = event.reason + '\n\nBefore\n' + historySnapshotText(event.before) + '\n\nAfter\n' + historySnapshotText(event.after);
+                    details.append(heading, entry);
+                    item.append(details);
+                    list.append(item);
+                }
+                const draft = hasSessionEdit(panel.student.id);
+                el('historyUndo').disabled = draft || !data.undo;
+                el('historyRedo').disabled = draft || !data.redo;
+                setText('historyStatus', draft ? 'Submit the draft before correcting the saved grade.' : data.events.length ? 'Latest changes' : 'No changes recorded yet.');
+            } catch (error) {
+                if (historyPanel === panel) setText('historyStatus', error.message);
+            }
+        }
+
+        async function changeHistory(action) {
+            const panel = historyPanel;
+            if (!panel || panel.saving || hasSessionEdit(panel.student.id)) return;
+            panel.saving = true;
+            const reason = el('historyReason').value;
+            el('historyUndo').disabled = true;
+            el('historyRedo').disabled = true;
+            try {
+                const response = await fetch(documentRoute(panel.student) + '/history', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'If-Match': panel.revision },
+                    body: JSON.stringify({ action, reason })
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error);
+                panel.revision = response.headers.get('ETag');
+                panel.student.revision = panel.revision;
+                state.appData.stats = data.stats;
+                renderStats();
+                if (panel.student === currentStudent()) await loadStudent(state.currentIndex);
+                if (panel === historyPanel) await refreshGradeHistory(panel);
+            } catch (error) {
+                if (panel === historyPanel) setText('historyStatus', error.message);
+            } finally {
+                panel.saving = false;
             }
         }
 

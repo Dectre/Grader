@@ -307,7 +307,7 @@ func (dm *DataManager) recalcStudent(student *models.Student) {
 }
 
 // The API serializes access. Publish the changed row only after CSV commit.
-func (dm *DataManager) change(id string, apply func(*models.Student)) error {
+func (dm *DataManager) change(id, action string, actor AuditActor, apply func(*models.Student)) error {
 	student := dm.StudentByID(id)
 	if student == nil {
 		return os.ErrNotExist
@@ -316,10 +316,14 @@ func (dm *DataManager) change(id string, apply func(*models.Student)) error {
 	next.Grades = maps.Clone(student.Grades)
 	apply(&next)
 	dm.recalcStudent(&next)
-	dm.Students[student.Index] = &next
+	return dm.commitGradeChange(student, &next, action, 0, actor)
+}
+
+func (dm *DataManager) commitGradeChange(student, next *models.Student, action string, source int64, actor AuditActor) error {
+	dm.Students[student.Index] = next
 	var err error
 	if dm.sqliteVersions != nil {
-		err = dm.saveSQLiteStudent(&next)
+		err = dm.saveSQLiteStudent(student, next, action, source, actor)
 	} else {
 		err = dm.writeCSVReport()
 	}
@@ -331,7 +335,11 @@ func (dm *DataManager) change(id string, apply func(*models.Student)) error {
 }
 
 func (dm *DataManager) SaveGrade(id string, grades map[string]interface{}, comments *string, notSub *bool) error {
-	return dm.change(id, func(s *models.Student) {
+	return dm.SaveGradeAs(id, grades, comments, notSub, AuditActor{Reason: "Submitted grades"})
+}
+
+func (dm *DataManager) SaveGradeAs(id string, grades map[string]any, comments *string, notSub *bool, actor AuditActor) error {
+	return dm.change(id, "grade", actor, func(s *models.Student) {
 		for q, v := range grades {
 			s.Grades[q] = v
 		}
@@ -356,7 +364,11 @@ func (dm *DataManager) SaveGrade(id string, grades map[string]interface{}, comme
 }
 
 func (dm *DataManager) SetFlag(id string, flagged bool) error {
-	return dm.change(id, func(s *models.Student) { s.Flagged = flagged })
+	return dm.SetFlagAs(id, flagged, AuditActor{Reason: "Changed review flag"})
+}
+
+func (dm *DataManager) SetFlagAs(id string, flagged bool, actor AuditActor) error {
+	return dm.change(id, "flag", actor, func(s *models.Student) { s.Flagged = flagged })
 }
 
 func (dm *DataManager) GetStats() map[string]interface{} {

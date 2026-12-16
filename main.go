@@ -71,6 +71,7 @@ func run() error {
 	lanKey := flag.String("lan-key", "", "path to the LAN TLS private key")
 	sqliteAction := flag.String("sqlite", "", "assignment storage migration: preview, apply or rollback")
 	assignment := flag.String("assignment", "", "assignment name or ID for -sqlite")
+	graderName := flag.String("grader-name", "Local host", "editor label for local grade history")
 	flag.Parse()
 	if *lanAddress != "" && (*lanCert == "" || *lanKey == "") {
 		return fmt.Errorf("LAN requires -lan-cert and -lan-key")
@@ -128,7 +129,9 @@ func run() error {
 		fmt.Printf("LAN address: %s\n", lan.origin)
 	}
 	server := http.Server{
-		Handler:           localHandler(host, lan.hostHandler(host, grader)),
+		Handler: localHandler(host, lan.hostHandler(host, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			grader.ServeHTTP(w, api.WithHistoryActor(r, *graderName))
+		}))),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 2 * time.Minute,
 		WriteTimeout: 2 * time.Minute, IdleTimeout: 60 * time.Second,
 	}
