@@ -30,20 +30,21 @@ const (
 )
 
 type DataManager struct {
-	documentLinks map[string]DocumentChoice
-	AssignmentDir string
-	Students      []*models.Student
-	studentIndex  map[string]int
-	Questions     []string
-	MaxGrades     []float64
-	OutputDir     string
-	ExcelPath     string
-	CSVPath       string
-	PDFDir        string
-	DataDir       string
+	documentLinks  map[string]DocumentChoice
+	sqliteVersions map[string]int64
+	AssignmentDir  string
+	Students       []*models.Student
+	studentIndex   map[string]int
+	Questions      []string
+	MaxGrades      []float64
+	OutputDir      string
+	ExcelPath      string
+	CSVPath        string
+	PDFDir         string
+	DataDir        string
 }
 
-func NewDataManager(assignmentDir string) (*DataManager, bool) {
+func newManager(assignmentDir string) *DataManager {
 	dm := &DataManager{
 		AssignmentDir: assignmentDir,
 		DataDir:       filepath.Join(assignmentDir, "Data"),
@@ -52,6 +53,21 @@ func NewDataManager(assignmentDir string) (*DataManager, bool) {
 	}
 	dm.ExcelPath = filepath.Join(dm.OutputDir, "grades.xlsx")
 	dm.CSVPath = filepath.Join(dm.OutputDir, "grades.csv")
+	return dm
+}
+
+func NewDataManager(assignmentDir string) (*DataManager, bool) {
+	dm := newManager(assignmentDir)
+	active, err := dm.sqliteActive()
+	if err != nil {
+		return nil, false
+	}
+	if active {
+		if err := dm.loadSQLite(dm.sqlitePath()); err != nil {
+			return nil, false
+		}
+		return dm, false
+	}
 	for _, dir := range []string{dm.OutputDir, dm.DataDir, dm.PDFDir} {
 		if err := os.MkdirAll(dir, dirPerm); err != nil {
 			return nil, false
@@ -70,9 +86,16 @@ func NewDataManager(assignmentDir string) (*DataManager, bool) {
 	if missing {
 		return nil, true
 	}
+	if err = dm.loadLegacy(); err != nil {
+		return nil, false
+	}
+	return dm, false
+}
+
+func (dm *DataManager) loadLegacy() error {
 	rubric, err := readInput(dm.DataDir, "rubric")
 	if err != nil {
-		return nil, false
+		return err
 	}
 	for _, row := range rubric {
 		limit, _ := strconv.ParseFloat(row[1], 64)
@@ -81,7 +104,7 @@ func NewDataManager(assignmentDir string) (*DataManager, bool) {
 	}
 	students, err := readInput(dm.DataDir, "students")
 	if err != nil {
-		return nil, false
+		return err
 	}
 	dm.studentIndex = make(map[string]int, len(students))
 	for i, row := range students {
@@ -90,16 +113,16 @@ func NewDataManager(assignmentDir string) (*DataManager, bool) {
 		dm.studentIndex[student.ID] = i
 	}
 	if err := dm.loadDocumentLinks(); err != nil {
-		return nil, false
+		return err
 	}
 	if err := dm.matchDocuments(); err != nil {
-		return nil, false
+		return err
 	}
 	if err := dm.loadSavedData(); err != nil {
-		return nil, false
+		return err
 	}
 	dm.recalcFullyGraded()
-	return dm, false
+	return nil
 }
 
 func (dm *DataManager) parseHeaders(row []string) map[string]int {
@@ -294,7 +317,13 @@ func (dm *DataManager) change(id string, apply func(*models.Student)) error {
 	apply(&next)
 	dm.recalcStudent(&next)
 	dm.Students[student.Index] = &next
-	if err := dm.writeCSVReport(); err != nil {
+	var err error
+	if dm.sqliteVersions != nil {
+		err = dm.saveSQLiteStudent(&next)
+	} else {
+		err = dm.writeCSVReport()
+	}
+	if err != nil {
 		dm.Students[student.Index] = student
 		return err
 	}

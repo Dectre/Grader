@@ -62,6 +62,9 @@ func (s *gradingSession) handleDocumentChoice(c *gin.Context) {
 }
 
 func documentError(c *gin.Context, err error) {
+	if rejectRecordConflict(c, err) {
+		return
+	}
 	if errors.Is(err, manager.ErrDocumentAssigned) || errors.Is(err, manager.ErrDocumentChanged) {
 		c.JSON(409, gin.H{"error": err.Error()})
 		return

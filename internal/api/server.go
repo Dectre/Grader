@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
@@ -226,6 +227,9 @@ func (s *gradingSession) handleSubmit(c *gin.Context) {
 		}
 	}
 	if err := s.dm.SaveGrade(id, body.Grades, body.Comments, body.NotSubmitted); err != nil {
+		if rejectRecordConflict(c, err) {
+			return
+		}
 		c.JSON(500, gin.H{"error": "Could not save grades. Check output folder and retry."})
 		return
 	}
@@ -236,6 +240,14 @@ func (s *gradingSession) handleSubmit(c *gin.Context) {
 		result["report_error"] = "Grades saved. Close the workbook and click Excel to retry."
 	}
 	c.JSON(200, result)
+}
+
+func rejectRecordConflict(c *gin.Context, err error) bool {
+	if !errors.Is(err, manager.ErrRecordConflict) {
+		return false
+	}
+	c.JSON(409, gin.H{"error": "Record changed in storage. Restart Grader to refresh this assignment before editing again."})
+	return true
 }
 
 func decodeChange(c *gin.Context, dst any) bool {
@@ -266,6 +278,9 @@ func (s *gradingSession) handleFlag(c *gin.Context) {
 		return
 	}
 	if err := s.dm.SetFlag(id, *body.Flagged); err != nil {
+		if rejectRecordConflict(c, err) {
+			return
+		}
 		c.JSON(500, gin.H{"error": "Could not save flag."})
 		return
 	}
@@ -289,6 +304,9 @@ func (s *gradingSession) handleUpload(c *gin.Context) {
 	}
 	defer file.Close()
 	if err := s.dm.UploadDocument(id, file); err != nil {
+		if rejectRecordConflict(c, err) {
+			return
+		}
 		c.JSON(422, gin.H{"error": "Could not import and link PDF. Check the file and output folder."})
 		return
 	}

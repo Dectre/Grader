@@ -61,8 +61,16 @@ func (dm *DataManager) loadDocumentLinks() error {
 	if saved.Schema != 1 || saved.Students == nil {
 		return errors.New("unsupported document link format")
 	}
+	if err := validateDocumentLinks(saved.Students); err != nil {
+		return err
+	}
+	dm.documentLinks = saved.Students
+	return nil
+}
+
+func validateDocumentLinks(links map[string]DocumentChoice) error {
 	claimed := make(map[string]bool)
-	for _, link := range saved.Students {
+	for _, link := range links {
 		if link == (DocumentChoice{}) { // Explicitly detached.
 			continue
 		}
@@ -73,7 +81,6 @@ func (dm *DataManager) loadDocumentLinks() error {
 		}
 		claimed[key] = true
 	}
-	dm.documentLinks = saved.Students
 	return nil
 }
 
@@ -165,13 +172,11 @@ func (dm *DataManager) ChangeDocument(id string, choice DocumentChoice) error {
 		next = make(map[string]DocumentChoice)
 	}
 	next[id] = choice
-	path := dm.linkPath()
-	if err := rejectLink(path); err != nil {
-		return err
-	}
-	if err := snapshot(path, func(w io.Writer) error {
-		return json.NewEncoder(w).Encode(documentLinks{Schema: 1, Students: next})
-	}); err != nil {
+	if dm.sqliteVersions != nil {
+		if err := dm.saveSQLiteLink(id, choice); err != nil {
+			return err
+		}
+	} else if err := dm.writeDocumentLinks(next); err != nil {
 		return err
 	}
 
@@ -182,6 +187,16 @@ func (dm *DataManager) ChangeDocument(id string, choice DocumentChoice) error {
 		student.PDFPath = filepath.Join(dm.PDFDir, choice.Name)
 	}
 	return nil
+}
+
+func (dm *DataManager) writeDocumentLinks(next map[string]DocumentChoice) error {
+	path := dm.linkPath()
+	if err := rejectLink(path); err != nil {
+		return err
+	}
+	return snapshot(path, func(w io.Writer) error {
+		return json.NewEncoder(w).Encode(documentLinks{Schema: 1, Students: next})
+	})
 }
 
 func (dm *DataManager) DocumentChoice(id string) (DocumentChoice, bool) {

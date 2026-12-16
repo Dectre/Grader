@@ -292,6 +292,38 @@ absence. Previous, Next, and Save + Next follow the selected filter in roster
 order. Resume unfinished jumps to the next student with a PDF and unfinished
 grades. The resolved count includes completed grading and explicit absences.
 
+## SQLite storage migration
+
+Existing assignments keep using their current grading files until you choose
+to migrate them. Close Grader, then run these commands against the directory
+that contains `Assignments`. Use the assignment's display name or stable ID.
+
+```powershell
+.\Grader.exe -data-dir "D:\Grading" -assignment "Quiz 1" -sqlite preview
+.\Grader.exe -data-dir "D:\Grading" -assignment "Quiz 1" -sqlite apply
+.\Grader.exe -data-dir "D:\Grading" -assignment "Quiz 1" -sqlite rollback
+```
+
+- **Preview** reads the legacy registry, roster, rubric, and saved grades.
+  CSV takes precedence. An Excel-only assignment uses the supported legacy
+  workbook format. Grader compares both snapshots and reports counts, sums,
+  submission states and attached PDFs. Preview leaves assignment files alone.
+- **Apply** creates a checksum-verified backup under `output/before-sqlite-*`
+  and switches to `output/sqlite/grades.sqlite` after verification. Repeating
+  the command reports the active database. Original PDFs and drafts stay in
+  their own folders. Totals are recomputed from marks as in legacy Grader.
+- **Rollback** exports the current SQLite roster, rubric, grades and manual
+  links to legacy files, verifies a readback, and archives the SQLite folder
+  in an `output/before-rollback-*` backup. The database stays active if
+  verification fails. Download Excel again to refresh the workbook.
+
+The assignment chooser and archive status still use the registry. After
+migration, SQLite supplies the roster, rubric, grades and manual document
+links. Use rollback before changing roster or rubric via CSV import. Back up
+the entire assignment before experimenting on existing grades. The driver
+is [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite), distributed
+under BSD-3-Clause and usable without CGO. See [SQLite license notices](licenses/sqlite/).
+
 ## Recovering unfinished grading
 
 On the host, Grader saves a draft after a short pause and when switching
