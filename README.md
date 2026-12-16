@@ -285,6 +285,13 @@ remove the archived field on that ID in assignments.json, check for duplicate
 titles and restart. For rollback to a previous binary restore the entire
 pre-upgrade backup. Do not mix registry versions or rename folders by hand.
 
+## Review queue
+
+Filter grading by partial, pending, flagged, missing PDFs, or explicit
+absence. Previous, Next, and Save + Next follow the selected filter in roster
+order. Resume unfinished jumps to the next student with a PDF and unfinished
+grades. The resolved count includes completed grading and explicit absences.
+
 ## Recovering unfinished grading
 
 On the host, Grader saves a draft after a short pause and when switching

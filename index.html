@@ -264,6 +264,20 @@
 
     <div class="main-container">
         <div class="sidebar" id="sidebar">
+            <div class="panel">
+                <label for="reviewFilter">Review queue</label>
+                <select id="reviewFilter" class="student-select" onchange="setReviewFilter(this.value)">
+                    <option value="all">All students</option>
+                    <option value="partial">Partial</option>
+                    <option value="pending">Pending</option>
+                    <option value="flagged">Flagged</option>
+                    <option value="no-pdf">No PDF</option>
+                    <option value="absent">Did not submit</option>
+                </select>
+                <div id="reviewProgress"></div>
+                <div id="queueMessage" role="status"></div>
+                <button class="btn" type="button" onclick="resumeGrading()">Resume unfinished</button>
+            </div>
             <select class="student-select" id="studentSelect" onchange="loadStudent(this.value)"></select>
 
             <div class="info-box panel" id="panelInfo">
@@ -380,6 +394,7 @@
             currentIndex: 0,
             sessionEdits: Object.create(null),
             drafts: new Map(),
+            reviewFilter: 'all',
             lockStates: Object.create(null),
             isDescLocked: false,
         };
@@ -558,13 +573,22 @@
 
         function updateDropdown() {
             const select = el('studentSelect');
-            select.innerHTML = '';
-            state.appData.students.forEach(s => {
+            select.replaceChildren();
+            const queue = reviewQueue(state.appData.students, state.reviewFilter);
+            const current = currentStudent();
+            const visible = current && !queue.includes(current)
+                ? [current, ...queue]
+                : queue;
+            visible.forEach(s => {
                 const icon = s.has_pdf ? "📄" : "❌";
                 const flagIcon = s.flagged ? "🚩 " : "";
                 select.add(new Option(`${flagIcon}${icon} | ${studentStatusText(s)} | ${s.name} ${s.surname}`, s.index));
             });
             select.value = state.currentIndex;
+            const totals = state.appData.students;
+            const resolved = totals.filter(s => s.fully_graded || s.not_submitted).length;
+            const percent = totals.length ? Math.round(resolved * 100 / totals.length) : 0;
+            setText('reviewProgress', resolved + '/' + totals.length + ' resolved (' + percent + '%). ' + queue.length + ' in queue.');
         }
 
         async function fetchStudentData(student) {
@@ -1075,8 +1099,54 @@
             inputChanged();
         }
 
-        function goPrev() { if (state.currentIndex > 0) loadStudent(state.currentIndex - 1); }
-        function goNext() { if (state.currentIndex < state.appData.students.length - 1) loadStudent(state.currentIndex + 1); }
+        function reviewQueue(students, filter) {
+            switch (filter) {
+                case 'partial': return students.filter(s => s.is_submitted && !s.fully_graded && !s.not_submitted);
+                case 'pending': return students.filter(s => !s.is_submitted && !s.not_submitted);
+                case 'flagged': return students.filter(s => s.flagged);
+                case 'no-pdf': return students.filter(s => !s.has_pdf && !s.not_submitted);
+                case 'absent': return students.filter(s => s.not_submitted);
+                default: return students;
+            }
+        }
+
+        function nextInQueue(queue, current, forward) {
+            if (forward) return queue.find(student => student.index > current);
+            return queue.findLast(student => student.index < current);
+        }
+
+        function setReviewFilter(filter) {
+            state.reviewFilter = filter;
+            setText('queueMessage','');
+            updateDropdown();
+            const queue = reviewQueue(state.appData.students, filter);
+            if (queue.length && !queue.includes(currentStudent())) loadStudent(queue[0].index);
+        }
+
+        function resumeGrading() {
+            const unfinished = state.appData.students.filter(s => s.has_pdf && !s.fully_graded && !s.not_submitted);
+            const target = unfinished.find(s => s.index >= state.currentIndex) || unfinished[0];
+            if (!target) {
+                setText('queueMessage', 'No unfinished students with a PDF.');
+                return;
+            }
+            state.reviewFilter = 'all';
+            el('reviewFilter').value = 'all';
+            loadStudent(target.index);
+        }
+
+        function moveInQueue(forward) {
+            const queue = reviewQueue(state.appData.students, state.reviewFilter);
+            const target = nextInQueue(queue, state.currentIndex, forward);
+            if (target) {
+                setText('queueMessage','');
+                loadStudent(target.index);
+            }
+            else setText('queueMessage', forward ? 'End of review queue.' : 'Start of review queue.');
+        }
+
+        function goPrev() { moveInQueue(false); }
+        function goNext() { moveInQueue(true); }
 
         function toggleSidebar() {
             el('sidebar').classList.toggle('hidden');
