@@ -226,25 +226,7 @@ func (dm *DataManager) loadSavedData() error {
 		if len(records) != len(dm.Students)+1 {
 			return errors.New("incomplete grade snapshot")
 		}
-		headers := dm.parseHeaders(records[0])
-		if _, ok := headers["Student ID"]; !ok {
-			return errors.New("missing identifier")
-		}
-		for _, q := range dm.Questions {
-			if _, ok := headers[q]; !ok {
-				return errors.New("rubric mismatch")
-			}
-		}
-		seen := make(map[string]bool)
-		for _, row := range records[1:] {
-			id := utils.CleanID(row[headers["Student ID"]])
-			if seen[id] || dm.findStudent(id) == nil {
-				return errors.New("roster mismatch")
-			}
-			seen[id] = true
-			dm.applySavedRow(row, headers)
-		}
-		return nil
+		return dm.restoreRows(records[0], records[1:])
 	case !errors.Is(err, os.ErrNotExist):
 		return err
 	}
@@ -254,101 +236,108 @@ func (dm *DataManager) loadSavedData() error {
 	if _, err := os.Stat(dm.ExcelPath); os.IsNotExist(err) {
 		return nil
 	}
-	records = dm.loadFromExcel()
-	if len(records) < 2 {
-		return errors.New("invalid workbook")
+	return dm.recoverWorkbook()
+}
+
+func (dm *DataManager) recoverWorkbook() error {
+	xf, err := excelize.OpenFile(dm.ExcelPath)
+	if err != nil {
+		return err
 	}
-	headers := dm.parseHeaders(records[0])
-	headers["Student ID"] = 2
-	for _, row := range records[1:] {
-		if len(row) < 3 {
-			return errors.New("missing student ID")
+	defer xf.Close()
+	rows, err := xf.GetRows(xf.GetSheetName(0), excelize.Options{RawCellValue: true})
+	if err != nil {
+		return err
+	}
+	// The legacy exporter places question names in row 1 and identity
+	// headings in row 7. Only rows after these headers are submissions.
+	if len(rows) != dataStartRow-1+len(dm.Students) || len(rows[6]) < 3 || rows[6][2] != "Student ID" {
+		return errors.New("unrecognized workbook layout")
+	}
+	header := rows[0]
+	if len(header) < 3 {
+		return errors.New("missing worksheet columns")
+	}
+	copy(header[:3], rows[6][:3])
+	return dm.restoreRows(header, rows[dataStartRow-1:])
+}
+
+func (dm *DataManager) restoreRows(header []string, rows [][]string) error {
+	headers := dm.parseHeaders(header)
+	if len(header) != len(headers) {
+		return errors.New("duplicate grade columns")
+	}
+	for _, key := range append([]string{"Student ID", "Not Submitted", "Description", "Flagged"}, dm.Questions...) {
+		if _, ok := headers[key]; !ok {
+			return errors.New("missing grade column: " + key)
 		}
-		for len(row) < len(records[0]) {
+	}
+	seen := make(map[string]bool)
+	for _, row := range rows {
+		if len(row) > len(header) {
+			return errors.New("unexpected grade columns")
+		}
+		for len(row) < len(header) {
 			row = append(row, "")
 		}
-		dm.applySavedRow(row, headers)
+		id := utils.CleanID(row[headers["Student ID"]])
+		student := dm.findStudent(id)
+		if student == nil || seen[id] {
+			return errors.New("roster mismatch")
+		}
+		seen[id] = true
+		if err := dm.applySavedRow(student, row, headers); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-func (dm *DataManager) loadFromExcel() [][]string {
-	if _, err := os.Stat(dm.ExcelPath); err != nil {
-		return nil
+func readCheck(value string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "true", checkOn:
+		return true, nil
+	case "false", checkOff, "":
+		return false, nil
 	}
-	xf, err := excelize.OpenFile(dm.ExcelPath)
+	return false, errors.New("invalid checkbox value")
+}
+
+func (dm *DataManager) applySavedRow(s *models.Student, row []string, headers map[string]int) error {
+	var err error
+	s.Flagged, err = readCheck(row[headers["Flagged"]])
 	if err != nil {
-		return nil
+		return err
 	}
-	defer xf.Close()
-	sheet := xf.GetSheetName(0)
-	records, _ := xf.GetRows(sheet)
-	var filtered [][]string
-	for _, row := range records {
-		if len(row) == 0 {
+	s.NotSubmitted, err = readCheck(row[headers["Not Submitted"]])
+	if err != nil {
+		return err
+	}
+	s.Description = row[headers["Description"]]
+	s.IsSubmitted = s.NotSubmitted
+	for i, q := range dm.Questions {
+		raw := strings.TrimSpace(row[headers[q]])
+		if raw == "" {
 			continue
 		}
-		firstCol := strings.TrimSpace(row[0])
-		if dm.isStatRow(firstCol) {
-			continue
+		grade, err := strconv.ParseFloat(raw, 64)
+		if err != nil || math.IsNaN(grade) || math.IsInf(grade, 0) || grade < 0 || grade > dm.MaxGrades[i] || s.NotSubmitted {
+			return errors.New("invalid saved grade for " + q)
 		}
-		filtered = append(filtered, row)
+		s.Grades[q] = grade
+		s.IsSubmitted = true
+		s.TotalScore += grade
 	}
-	return filtered
-}
-
-func (dm *DataManager) isStatRow(firstCol string) bool {
-	stats := []string{"Mean", "Median", "Max", "Min", "First Name", "Graded Count"}
-	for _, s := range stats {
-		if firstCol == s {
-			return true
+	if col, ok := headers["_Submitted"]; ok {
+		submitted, err := readCheck(row[col])
+		if err != nil || (!submitted && s.IsSubmitted) {
+			return errors.New("inconsistent submission state")
 		}
+		s.IsSubmitted = submitted
+	} else if !s.IsSubmitted && s.Description != "" {
+		return errors.New("comment without submission status requires review")
 	}
-	return false
-}
-
-func (dm *DataManager) applySavedRow(row []string, headers map[string]int) {
-	idIdx, hasID := headers["Student ID"]
-	if !hasID {
-		return
-	}
-	id := utils.CleanID(row[idIdx])
-	if id == "" || id == missingID {
-		return
-	}
-	s := dm.findStudent(id)
-	if s == nil {
-		return
-	}
-	if val, ok := headers["_Submitted"]; ok {
-		s.IsSubmitted = strings.EqualFold(strings.TrimSpace(row[val]), "true")
-	}
-	if val, ok := headers["Not Submitted"]; ok {
-		v := strings.TrimSpace(row[val])
-		s.NotSubmitted = strings.EqualFold(v, "true") || v == "☑"
-	}
-	if val, ok := headers["Flagged"]; ok {
-		v := strings.TrimSpace(row[val])
-		s.Flagged = strings.EqualFold(v, "true") || v == "☑"
-	}
-	if val, ok := headers["Description"]; ok {
-		s.Description = strings.TrimSpace(row[val])
-	}
-	if val, ok := headers["Total Score"]; ok {
-		if t, err := strconv.ParseFloat(strings.TrimSpace(row[val]), 64); err == nil {
-			s.TotalScore = t
-		}
-	}
-	for _, q := range dm.Questions {
-		if val, ok := headers[q]; ok {
-			cleanVal := strings.TrimSpace(row[val])
-			if cleanVal != "" {
-				if g, err := strconv.ParseFloat(cleanVal, 64); err == nil {
-					s.Grades[q] = g
-				}
-			}
-		}
-	}
+	return nil
 }
 
 func (dm *DataManager) findStudent(id string) *models.Student {

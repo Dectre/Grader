@@ -238,6 +238,16 @@ may omit the most recent edit. Restore a verified copy as output/grades.csv,
 keeping the original roster and rubric, and reopen to check grades. The format
 is unchanged. Restore the entire backup to roll back.
 
+### Workbook-only recovery
+
+When neither grades.csv nor its backup exists, Grader reads the legacy
+grades.xlsx layout (questions in row 1, identity headers in row 7).
+It recomputes totals from marks and treats explicit absence or numeric marks,
+including zero, as recorded submissions. An empty row remains pending.
+A comment alone has ambiguous status. Review the original and restore a
+verified CSV in that case. Opening never regenerates the source workbook.
+Back up the original before saving or exporting again.
+
 ## Sample data and upgrades
 
 Back up Assignments, PDFs, Data and output outside the checkout **before pulling**.
