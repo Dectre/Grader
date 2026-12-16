@@ -212,7 +212,12 @@ function render() {
         const m = (a.modified_at || a.created_at) ? new Date(a.modified_at || a.created_at).toLocaleDateString() : '';
 
         const left = document.createElement('div');
-        left.innerHTML = '<div>' + a.name + star + '</div><div class="sub">🎂 ' + c + ' · ✏️ ' + m + '</div>';
+        const title = document.createElement('div');
+        title.textContent = a.name + star;
+        const dates = document.createElement('div');
+        dates.className = 'sub';
+        dates.textContent = '🎂 ' + c + ' · ✏️ ' + m;
+        left.append(title, dates);
 
         const right = document.createElement('div');
         right.style.cssText = 'display:flex;gap:6px;align-items:center;';

@@ -241,7 +241,7 @@
         </div>
         <div style="display:flex;gap:10px;">
             <button class="btn btn-submit" style="background-color:#238636;" onclick="window.open(api + '/download/grades','_blank')">⬇️ Excel</button>
-            <button class="btn btn-submit" onclick="window.open(api + '/download/pdf_view','_blank')">📄 Grades PDF/View</button>
+            <button class="btn btn-submit" onclick="window.open(api + '/download/pdf_view','_blank')">📄 Print / Save as PDF</button>
             <button class="btn" onclick="togglePDF()">👁️ Hide/Show PDF</button>
             <button class="btn" onclick="openPDFTab()">↗️ Open in New Tab</button>
             <button class="btn" onclick="toggleStats()">📊 Stats</button>
@@ -348,8 +348,8 @@
             loadId: 0,
             appData: { questions: [], max_grades: [], students: [], stats: {} },
             currentIndex: 0,
-            sessionEdits: {},
-            lockStates: {},
+            sessionEdits: Object.create(null),
+            lockStates: Object.create(null),
             isDescLocked: false,
         };
 
@@ -493,16 +493,26 @@
             formArea.innerHTML = '';
             state.appData.questions.forEach((q, i) => {
                 const maxG = state.appData.max_grades[i];
-                formArea.innerHTML += `
-                    <div class="q-row">
-                        <span style="font-size: 14px;">${q} (out of ${maxG}):</span>
-                        <div style="display: flex; align-items: center; gap: 5px;">
-                            <button class="max-btn" onclick="setMax('${q}', ${maxG})">Max</button>
-                            <input type="number" step="any" min="0" max="${maxG}" class="q-input" id="q_${q}" oninput="inputChanged()">
-                            <button class="lock-btn" id="lock_${q}" onclick="toggleLock('${q}')">🔓</button>
-                        </div>
-                    </div>
-                `;
+                const row = document.createElement('div');
+                row.className = 'q-row';
+                const label = document.createElement('label');
+                label.textContent = `${q} (out of ${maxG}):`;
+                label.htmlFor = 'q_' + q;
+                const controls = document.createElement('div');
+                controls.style.cssText = 'display:flex;align-items:center;gap:5px';
+                const max = document.createElement('button');
+                max.className = 'max-btn';
+                max.textContent = 'Max';
+                max.onclick = () => setMax(q, maxG);
+                const input = document.createElement('input');
+                Object.assign(input, { id: label.htmlFor, type: 'number', step: 'any', min: 0,
+                    max: maxG, className: 'q-input', oninput: inputChanged });
+                const lock = document.createElement('button');
+                Object.assign(lock, { id: 'lock_' + q, className: 'lock-btn', textContent: '🔓' });
+                lock.onclick = () => toggleLock(q);
+                controls.append(max, input, lock);
+                row.append(label, controls);
+                formArea.append(row);
             });
         }
 
@@ -519,7 +529,7 @@
             state.appData.students.forEach(s => {
                 const icon = s.has_pdf ? "📄" : "❌";
                 const flagIcon = s.flagged ? "🚩 " : "";
-                select.innerHTML += `<option value="${s.index}">${flagIcon}${icon} | ${studentStatusText(s)} | ${s.name} ${s.surname}</option>`;
+                select.add(new Option(`${flagIcon}${icon} | ${studentStatusText(s)} | ${s.name} ${s.surname}`, s.index));
             });
             select.value = state.currentIndex;
         }
@@ -645,7 +655,7 @@
         }
 
         function readFormGrades() {
-            const grades = {};
+            const grades = Object.create(null);
             let total = 0;
             state.appData.questions.forEach(q => {
                 const raw = getVal(`q_${q}`).trim();
@@ -824,7 +834,7 @@
         }
 
         function matchesQuery(s, query) {
-            return s.name.toLowerCase().includes(query) ||
+            return (s.name + " " + s.surname).toLowerCase().includes(query) ||
                 s.surname.toLowerCase().includes(query) ||
                 s.id.includes(query);
         }
@@ -854,20 +864,19 @@
         }
 
         function renderStats() {
-            const html = Object.keys(state.appData.stats.data).map(col => `
-                <div class="stat-card">
-                    <div class="text-blue" style="font-weight: bold; margin-bottom: 4px;">${col}</div>
-                    <div style="display: flex; justify-content: space-between; font-size: 12px;">
-                        <span>Avg: ${state.appData.stats.data[col].avg}</span>
-                        <span>Med: ${state.appData.stats.data[col].med}</span>
-                    </div>
-                    <div style="display: flex; justify-content: space-between; font-size: 12px;">
-                        <span>Max: ${state.appData.stats.data[col].max}</span>
-                        <span>Min: ${state.appData.stats.data[col].min}</span>
-                    </div>
-                </div>
-            `).join('');
-            el('statsContent').innerHTML = html;
+            const area = el('statsContent');
+            area.replaceChildren();
+            for (const [question, stats] of Object.entries(state.appData.stats.data)) {
+                const card = document.createElement('div');
+                card.className = 'stat-card';
+                const title = document.createElement('strong');
+                title.className = 'text-blue';
+                title.textContent = question;
+                const detail = document.createElement('div');
+                detail.textContent = `Count: ${stats.count} · Avg: ${stats.avg} · Med: ${stats.med} · Max: ${stats.max} · Min: ${stats.min}`;
+                card.append(title, detail);
+                area.append(card);
+            }
         }
 
         async function switchAssignment() {
@@ -920,7 +929,7 @@
         }
 
         function storeFor(id) {
-            if (!state.lockStates[id]) state.lockStates[id] = {};
+            if (!state.lockStates[id]) state.lockStates[id] = Object.create(null);
             return state.lockStates[id];
         }
 

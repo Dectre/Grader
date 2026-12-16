@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"html/template"
 	"io"
 	"io/fs"
 	"math"
@@ -343,7 +344,7 @@ func (s *gradingSession) handlePDFView(c *gin.Context) {
 }
 
 func (s *gradingSession) buildHTMLHead() string {
-	return `<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Grades Report</title><style>@font-face { font-family: 'Vazirmatn'; src: url('/fonts/Vazirmatn.ttf'); }body { font-family: 'Vazirmatn', Tahoma, Arial, sans-serif; padding: 20px; background: #fff; color: #000; direction: rtl; }h2 { text-align: center; color: #333; margin-bottom: 20px; }.table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: center; border: 2px solid #000; }.table th, .table td { border: 1px solid #000; padding: 6px; vertical-align: middle; }.table th { background-color: #f4f4f4; color: #000; font-weight: bold; }.stat-row th { text-align: left; padding-left: 15px; border-bottom: 1px solid #000; }.header-row th { border-top: 2px solid #000; border-bottom: 2px solid #000; }.desc-col { text-align: right; max-width: 400px; line-height: 1.6; }.flagged-cell { background-color: #FFFF00; }.table tbody tr:last-child td { border-bottom: 2px solid #000; }@media print {body { padding: 0; }.no-print { display: none; }}</style></head><body><div class="no-print" style="text-align: center; margin-bottom: 20px;"><button onclick="window.print()" style="padding: 10px 20px; font-size: 16px; cursor: pointer; background: #1f6feb; color: white; border: none; border-radius: 5px; font-family: 'Vazirmatn';">Save as PDF / Print</button></div><h2>گزارش نمرات دانشجویان</h2><table class="table"><thead>`
+	return `<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Grades Report</title><style>@font-face { font-family: 'Vazirmatn'; src: url('/fonts/Vazirmatn.ttf'); }body { font-family: 'Vazirmatn', Tahoma, Arial, sans-serif; padding: 20px; background: #fff; color: #000; direction: rtl; }h2 { text-align: center; color: #333; margin-bottom: 20px; }.table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: center; border: 2px solid #000; }.table th, .table td { border: 1px solid #000; padding: 6px; vertical-align: middle; }.table th { background-color: #f4f4f4; color: #000; font-weight: bold; }.stat-row th { text-align: left; padding-left: 15px; border-bottom: 1px solid #000; }.header-row th { border-top: 2px solid #000; border-bottom: 2px solid #000; }.desc-col { text-align: right; max-width: 400px; line-height: 1.6; }.flagged-cell { background-color: #FFFF00; }.table tbody tr:last-child td { border-bottom: 2px solid #000; }@media print {body { padding: 0; }.no-print { display: none; }}</style></head><body><div class="no-print" style="text-align: center; margin-bottom: 20px;"><button onclick="window.print()" style="padding: 10px 20px; font-size: 16px; cursor: pointer; background: #1f6feb; color: white; border: none; border-radius: 5px; font-family: 'Vazirmatn';">Print / Save as PDF</button></div><h2>گزارش نمرات دانشجویان</h2><table class="table"><thead>`
 }
 
 func (s *gradingSession) renderStatRows() string {
@@ -352,7 +353,7 @@ func (s *gradingSession) renderStatRows() string {
 	html += s.renderStatLabelRows(statsData)
 	html += "<tr class='header-row'><th>First Name</th><th>Last Name</th><th>Student ID</th>"
 	for _, q := range s.dm.Questions {
-		html += fmt.Sprintf("<th>%s</th>", q)
+		html += fmt.Sprintf("<th>%s</th>", template.HTMLEscapeString(q))
 	}
 	html += "<th>Total Score</th><th>Description</th><th>Not Submitted</th><th>Fully Graded</th><th>Flagged</th></tr></thead><tbody>"
 	return html
@@ -400,7 +401,7 @@ func (s *gradingSession) renderStudentRow(st *models.Student) string {
 	if st.Flagged {
 		flagClass = " class='flagged-cell'"
 	}
-	html += fmt.Sprintf("<td%s>%s</td><td%s>%s</td><td%s>%s</td>", flagClass, st.Name, flagClass, st.Surname, flagClass, st.ID)
+	html += fmt.Sprintf("<td%s>%s</td><td%s>%s</td><td%s>%s</td>", flagClass, template.HTMLEscapeString(st.Name), flagClass, template.HTMLEscapeString(st.Surname), flagClass, template.HTMLEscapeString(st.ID))
 	for _, q := range s.dm.Questions {
 		if st.NotSubmitted {
 			html += "<td></td>"
@@ -417,7 +418,7 @@ func (s *gradingSession) renderStudentRow(st *models.Student) string {
 	} else {
 		html += "<td></td>"
 	}
-	desc := strings.ReplaceAll(st.Description, "\n", "<br>")
+	desc := strings.ReplaceAll(template.HTMLEscapeString(st.Description), "\n", "<br>")
 	desc = strings.ReplaceAll(desc, "\\n", "<br>")
 	html += fmt.Sprintf("<td class='desc-col'>%s</td>", desc)
 	if st.NotSubmitted {
