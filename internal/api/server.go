@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"grader/internal/manager"
 	"grader/internal/models"
@@ -31,6 +32,12 @@ func NewServer(staticFS embed.FS) *Server {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.Default()
 	s := &Server{router: r, staticFS: staticFS}
+	var mu sync.Mutex
+	r.Use(func(c *gin.Context) {
+		mu.Lock()
+		defer mu.Unlock()
+		c.Next()
+	})
 	s.setupRoutes()
 	return s
 }
@@ -142,9 +149,16 @@ func (s *Server) handleSubmit(c *gin.Context) {
 		return
 	}
 	total := s.calculateTotal(body.Grades)
-	s.dm.SaveGrade(id, body.Grades, total, body.Comments, body.NotSubmitted)
+	if err := s.dm.SaveGrade(id, body.Grades, total, body.Comments, body.NotSubmitted); err != nil {
+		c.JSON(500, gin.H{"error": "Could not save grades. Check output folder and retry."})
+		return
+	}
 	s.dm.Touch()
-	c.JSON(200, gin.H{"status": "success", "stats": s.dm.GetStats()})
+	result := gin.H{"status": "success", "stats": s.dm.GetStats()}
+	if err := s.dm.WriteExcelReport(); err != nil {
+		result["report_error"] = "Grades saved. Close the workbook and click Excel to retry."
+	}
+	c.JSON(200, result)
 }
 
 func (s *Server) calculateTotal(grades map[string]interface{}) float64 {
@@ -171,7 +185,10 @@ func (s *Server) handleFlag(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "Bad Request"})
 		return
 	}
-	s.dm.SetFlag(id, body.Flagged)
+	if err := s.dm.SetFlag(id, body.Flagged); err != nil {
+		c.JSON(500, gin.H{"error": "Could not save flag."})
+		return
+	}
 	s.dm.Touch()
 	c.JSON(200, gin.H{"status": "success"})
 }
@@ -233,6 +250,10 @@ func (s *Server) handleGetPDF(c *gin.Context) {
 }
 
 func (s *Server) handleDownloadGrades(c *gin.Context) {
+	if err := s.dm.WriteExcelReport(); err != nil {
+		c.String(500, "Could not rebuild grades.xlsx. Close the workbook and retry.")
+		return
+	}
 	c.Header("Content-Disposition", "attachment; filename=grades.xlsx")
 	c.Header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 	c.File(s.dm.ExcelPath)
@@ -341,4 +362,3 @@ func (s *Server) renderStudentRow(st *models.Student) string {
 	html += "</tr>"
 	return html
 }
-

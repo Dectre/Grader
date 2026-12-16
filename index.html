@@ -296,6 +296,7 @@
 
             <div class="btn-row" style="margin-top: auto;">
                 <button class="btn btn-clear" onclick="clearInputs()">Clear</button>
+                <div id="saveMessage" role="status" aria-live="polite"></div>
                 <button class="btn btn-submit" id="btnSubmit" onclick="submitGrade()">Submit</button>
             </div>
             <div class="btn-row">
@@ -457,6 +458,10 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ flagged: newState })
             });
+            if (!res.ok) {
+                setText('saveMessage', 'Flag was not saved. Please retry.');
+                return;
+            }
             if (res.ok) {
                 student.flagged = newState;
                 updateFlagButton();
@@ -677,25 +682,42 @@
             updateFgBadge();
         }
 
-        async function submitGrade() {
+        async function submitGrade(advance = false) {
+            if (state.saving) return;
             const student = currentStudent();
             if (!hasSessionEdit(student.id)) inputChanged();
             const payload = state.sessionEdits[student.id];
-
-            const res = await fetch(`/api/student/${student.id}/submit`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload),
-            });
-            if (res.ok) {
+            state.saving = true;
+            el('btnSubmit').disabled = true;
+            setText('saveMessage', 'Saving…');
+            try {
+                const res = await fetch(`/api/student/${encodeURIComponent(student.id)}/submit`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                });
                 const data = await res.json();
+                if (!res.ok || data.status !== 'success') {
+                    setText('saveMessage', data.error || 'Save failed. Please retry.');
+                    return;
+                }
                 state.appData.stats = data.stats;
                 student.is_submitted = true;
                 student.not_submitted = payload.not_submitted;
                 student.fully_graded = payloadFullyGraded(payload);
-                delete state.sessionEdits[student.id];
-                el('btnSubmit').innerText = "Saved!";
-                setTimeout(() => { updateStatusLabel(); updateDropdown(); renderStats(); }, 1000);
+                const unchanged = state.sessionEdits[student.id] === payload;
+                if (unchanged) delete state.sessionEdits[student.id];
+                setText('saveMessage', data.report_error || (unchanged ? 'Saved.' : 'Newer edits are unsaved.'));
+                updateDropdown();
+                renderStats();
+                if (currentStudent() !== student || !unchanged) return;
+                updateStatusLabel();
+                if (advance) goNext();
+            } catch {
+                setText('saveMessage', 'Save unconfirmed. Check the connection and retry.');
+            } finally {
+                state.saving = false;
+                el('btnSubmit').disabled = false;
             }
         }
 
@@ -913,6 +935,12 @@
                 return;
             }
 
+            if (e.isComposing) return;
+            if (e.ctrlKey && e.key === 'Enter') {
+                e.preventDefault();
+                if (!e.repeat) submitGrade(e.shiftKey);
+                return;
+            }
             if (typing && a.classList.contains('q-input')) {
                 if (e.key === 'Enter') { e.preventDefault(); moveField(e.shiftKey ? -1 : 1); return; }
                 if (e.key === 'ArrowDown') { e.preventDefault(); moveField(1); return; }
@@ -921,12 +949,6 @@
 
             if (typing) return;
 
-            if (e.ctrlKey && e.key === 'Enter') {
-                e.preventDefault();
-                if (e.shiftKey) submitGrade().then(() => goNext());
-                else submitGrade();
-                return;
-            }
             if (e.ctrlKey && e.shiftKey && e.code === 'KeyL') { e.preventDefault(); toggleLockAll(); return; }
 
             if (e.key === 'PageDown') { e.preventDefault(); goNext(); return; }

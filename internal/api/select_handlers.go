@@ -49,7 +49,6 @@ func (s *Server) handleCreateAssignment(c *gin.Context) {
 	c.JSON(200, gin.H{"status": "success"})
 }
 
-
 func (s *Server) handleSelectAssignment(c *gin.Context) {
 	var body struct {
 		Name string `json:"name"`
@@ -64,6 +63,10 @@ func (s *Server) handleSelectAssignment(c *gin.Context) {
 			"status":   "needs_setup",
 			"data_dir": filepath.Join(manager.AssignmentPath(body.Name), "Data"),
 		})
+		return
+	}
+	if dm == nil {
+		c.JSON(409, gin.H{"error": "Cannot read saved grades. Check roster, rubric and backup before continuing."})
 		return
 	}
 	s.dm = dm

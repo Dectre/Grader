@@ -246,6 +246,7 @@ function render() {
 async function select(name) {
     const res = await fetch('/api/select', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
     const data = await res.json();
+    if (!res.ok) return log(data.error || 'Cannot open assignment.', 'err');
     if (data.status === 'needs_setup') {
         log('Files missing for "' + name + '". Use ⚙️ to upload/edit rubric & students, then select again.', 'err');
     } else {

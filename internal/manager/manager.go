@@ -2,6 +2,8 @@ package manager
 
 import (
 	"encoding/csv"
+	"errors"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -57,9 +59,10 @@ func NewDataManager(assignmentDir string) (*DataManager, bool) {
 	}
 	dm.loadRubric()
 	dm.loadStudents()
-	dm.loadSavedData()
+	if err := dm.loadSavedData(); err != nil {
+		return nil, false
+	}
 	dm.recalcFullyGraded()
-	dm.ExportFiles()
 	return dm, false
 }
 
@@ -210,37 +213,63 @@ func (dm *DataManager) parseStudentRow(row []string, headers map[string]int, idx
 	return s
 }
 
-func (dm *DataManager) loadSavedData() {
-	records := dm.loadFromCSV()
-	if records == nil {
-		records = dm.loadFromExcel()
+func (dm *DataManager) loadSavedData() error {
+	var records [][]string
+	f, err := os.Open(dm.CSVPath)
+	switch {
+	case err == nil:
+		defer f.Close()
+		records, err = csv.NewReader(f).ReadAll()
+		if err != nil {
+			return err
+		}
+		if len(records) != len(dm.Students)+1 {
+			return errors.New("incomplete grade snapshot")
+		}
+		headers := dm.parseHeaders(records[0])
+		if _, ok := headers["Student ID"]; !ok {
+			return errors.New("missing identifier")
+		}
+		for _, q := range dm.Questions {
+			if _, ok := headers[q]; !ok {
+				return errors.New("rubric mismatch")
+			}
+		}
+		seen := make(map[string]bool)
+		for _, row := range records[1:] {
+			id := utils.CleanID(row[headers["Student ID"]])
+			if seen[id] || dm.findStudent(id) == nil {
+				return errors.New("roster mismatch")
+			}
+			seen[id] = true
+			dm.applySavedRow(row, headers)
+		}
+		return nil
+	case !errors.Is(err, os.ErrNotExist):
+		return err
 	}
-	if records == nil || len(records) < 2 {
-		return
+	if _, err := os.Stat(dm.CSVPath + ".bak"); !os.IsNotExist(err) {
+		return errors.New("restore missing snapshot")
+	}
+	if _, err := os.Stat(dm.ExcelPath); os.IsNotExist(err) {
+		return nil
+	}
+	records = dm.loadFromExcel()
+	if len(records) < 2 {
+		return errors.New("invalid workbook")
 	}
 	headers := dm.parseHeaders(records[0])
-	if len(records[0]) >= 3 {
-		headers["First Name"] = 0
-		headers["Last Name"] = 1
-		headers["Student ID"] = 2
+	headers["Student ID"] = 2
+	for _, row := range records[1:] {
+		if len(row) < 3 {
+			return errors.New("missing student ID")
+		}
+		for len(row) < len(records[0]) {
+			row = append(row, "")
+		}
+		dm.applySavedRow(row, headers)
 	}
-	for i := 1; i < len(records); i++ {
-		dm.applySavedRow(records[i], headers)
-	}
-}
-
-func (dm *DataManager) loadFromCSV() [][]string {
-	if _, err := os.Stat(dm.CSVPath); err != nil {
-		return nil
-	}
-	f, err := os.Open(dm.CSVPath)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	reader := csv.NewReader(f)
-	records, _ := reader.ReadAll()
-	return records
+	return nil
 }
 
 func (dm *DataManager) loadFromExcel() [][]string {
@@ -348,20 +377,34 @@ func (dm *DataManager) recalcFullyGraded() {
 	}
 }
 
-func (dm *DataManager) SaveGrade(id string, grades map[string]interface{}, total float64, comments string, notSub bool) {
-	s := dm.findStudent(id)
-	if s == nil {
-		return
+// The API serializes access. Publish the changed row only after CSV commit.
+func (dm *DataManager) change(id string, apply func(*models.Student)) error {
+	student := dm.findStudent(id)
+	if student == nil {
+		return os.ErrNotExist
 	}
-	for _, q := range dm.Questions {
-		s.Grades[q] = dm.parseGradeValue(grades[q])
-	}
-	s.TotalScore = total
-	s.Description = comments
-	s.NotSubmitted = notSub
-	s.IsSubmitted = true
+	next := *student
+	next.Grades = maps.Clone(student.Grades)
+	apply(&next)
+	dm.Students[student.Index] = &next
 	dm.recalcFullyGraded()
-	dm.ExportFiles()
+	if err := dm.writeCSVReport(); err != nil {
+		dm.Students[student.Index] = student
+		return err
+	}
+	return nil
+}
+
+func (dm *DataManager) SaveGrade(id string, grades map[string]interface{}, total float64, comments string, notSub bool) error {
+	return dm.change(id, func(s *models.Student) {
+		for _, q := range dm.Questions {
+			s.Grades[q] = dm.parseGradeValue(grades[q])
+		}
+		s.TotalScore = total
+		s.Description = comments
+		s.NotSubmitted = notSub
+		s.IsSubmitted = true
+	})
 }
 
 func (dm *DataManager) parseGradeValue(v interface{}) interface{} {
@@ -381,13 +424,8 @@ func (dm *DataManager) parseGradeValue(v interface{}) interface{} {
 	}
 }
 
-func (dm *DataManager) SetFlag(id string, flagged bool) {
-	s := dm.findStudent(id)
-	if s == nil {
-		return
-	}
-	s.Flagged = flagged
-	dm.ExportFiles()
+func (dm *DataManager) SetFlag(id string, flagged bool) error {
+	return dm.change(id, func(s *models.Student) { s.Flagged = flagged })
 }
 
 func (dm *DataManager) GetStats() map[string]interface{} {
@@ -466,4 +504,3 @@ func (dm *DataManager) calculateMedian(vals []float64) float64 {
 	}
 	return math.Round(med*100) / 100
 }
-

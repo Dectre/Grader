@@ -212,6 +212,19 @@ The `index.html`, `select.html`, and `fonts/` are **embedded** into the binary v
 
 ---
 
+## Saving and recovery
+
+A submission is confirmed only after the CSV snapshot is replaced. Save + Next
+keeps the form open on failure. If Excel is locked, the grade is still saved.
+Close the workbook and click Excel to rebuild it, including any recent flags.
+Flag changes update CSV immediately and appear on the next Excel export.
+
+If the snapshot is damaged, stop Grader, copy the entire assignment to a safe
+location and inspect output/grades.csv.bak. This is the previous snapshot and
+may omit the most recent edit. Restore a verified copy as output/grades.csv,
+keeping the original roster and rubric, and reopen to check grades. The format
+is unchanged. Restore the entire backup to roll back.
+
 ## Sample data and upgrades
 
 Back up Assignments, PDFs, Data and output outside the checkout **before pulling**.
@@ -242,7 +255,7 @@ from a checkout to verify the sample order and Git exclusions.
 |---|---|
 | **"Port 8080 already in use"** | Another service is using 8080. Stop it, or edit `server.Run(":8080")` in `main.go`. |
 | **PDF not matching a student** | Ensure the PDF filename contains both the first and last name. Spaces and underscores are ignored. |
-| **Excel file locked** | Close `grades.xlsx` in Excel before submitting new grades — the app writes to it on every save. |
+| **Excel file locked** | Close `grades.xlsx` and click Excel to regenerate it from saved grades. |
 | **Theme or settings lost** | Settings are stored in `localStorage`. Clearing browser data resets them. |
 | **Assignment disappeared** | Only directories with a `Data/` subfolder are auto-imported. Check `Assignments/assignments.json`. |
 
