@@ -212,6 +212,18 @@ The `index.html`, `select.html`, and `fonts/` are **embedded** into the binary v
 
 ---
 
+## Sample data and upgrades
+
+Back up Assignments, PDFs, Data and output outside the checkout **before pulling**.
+Git can remove previously tracked examples on update. This change only removes
+them from the current tree. Older revisions still contain them. Restore your
+own backup to a private working directory if needed. Never commit live data.
+
+Use the synthetic CSVs in `testdata/` to create HW9 and HW10 in a disposable
+working directory. Use identical copies of a blank PDF named 0001.pdf through
+0004.pdf. Leave 0005 without a file. Run `node --test tests/privacy.test.mjs`
+from a checkout to verify the sample order and Git exclusions.
+
 ## 🧪 Testing the Workflow
 
 1. Run the app → browser opens.
