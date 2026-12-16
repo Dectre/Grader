@@ -340,7 +340,7 @@
         </div>
 
         <div class="pdf-area" id="pdfArea">
-            <embed id="pdfViewer" class="pdf-frame" type="application/pdf" style="display: none;">
+            <iframe id="pdfViewer" class="pdf-frame" title="Student PDF" style="display: none;"></iframe>
             <div id="noPdfOverlay" style="display: none; width: 100%; height: 100%; background-color: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; flex-direction: column; align-items: center; justify-content: center; gap: 15px; color: var(--text-main);">
                 <h2 id="noPdfText">No file uploaded for this student.</h2>
                 <button id="btnUploadPdf" class="btn btn-submit host-only" style="font-size: 15px; padding: 10px 20px; height: auto;" onclick="document.getElementById('pdfUploadInput').click()">Browse & Upload PDF</button>
@@ -650,6 +650,9 @@
 
         async function loadStudent(idx) {
             const loadId = ++state.loadId;
+            const cachedPDF = state.preloadedPDF;
+            state.preloadedPDF = null;
+            state.preloadAbort?.abort();
             state.abort?.abort();
             state.abort = new AbortController();
             const { signal } = state.abort;
@@ -660,6 +663,7 @@
             setLoading(true);
             renderStudentInfo(student);
             el('pdfViewer').style.display = 'none';
+            el('pdfViewer').setAttribute('src','about:blank');
             el('noPdfOverlay').style.display = 'none';
             if (state.pdfURL) URL.revokeObjectURL(state.pdfURL);
             state.pdfURL = null;
@@ -669,7 +673,9 @@
                 if (loadId !== state.loadId) return;
                 student.has_pdf = data.has_pdf ?? student.has_pdf;
                 if (student.has_pdf) {
-                    const res = await fetch(`${api}/pdf/${encodeURIComponent(student.id)}?revision=${encodeURIComponent(data.revision)}`, { signal });
+                    const res = cachedPDF?.id === student.id && cachedPDF.revision === data.revision
+                        ? { ok: true, blob: async () => cachedPDF.blob }
+                        : await fetch(pdfRequestURL(student, data.revision), { signal });
                     if (res.ok) {
                         const pdf = await res.blob();
                         if (loadId !== state.loadId) return;
@@ -698,6 +704,7 @@
                 updateStatusLabel();
                 updateFlagButton();
                 setLoading(false);
+                preloadNextPDF(loadId);
             } catch {
                 if (loadId === state.loadId) setText('saveMessage', 'Loading failed. Reselect the student or reopen the assignment.');
             }
@@ -710,12 +717,12 @@
             const noPdfOverlay = el('noPdfOverlay');
 
             if (student.has_pdf) {
-                const targetSrc = state.pdfURL;
+                const targetSrc = state.pdfURL ? pdfViewerURL(state.pdfURL, student) : 'about:blank';
                 if (pdfViewer.getAttribute('src') !== targetSrc) pdfViewer.setAttribute('src', targetSrc);
                 pdfViewer.style.display = 'block';
                 noPdfOverlay.style.display = 'none';
             } else {
-                if (pdfViewer.getAttribute('src') !== '') pdfViewer.setAttribute('src', '');
+                if (pdfViewer.getAttribute('src') !== 'about:blank') pdfViewer.setAttribute('src', 'about:blank');
                 pdfViewer.style.display = 'none';
                 noPdfOverlay.style.display = 'flex';
                 setText('noPdfText', notSub ? 'Student is marked as Absent.' : 'No file uploaded for this student.');
@@ -1256,9 +1263,54 @@
         function togglePDF() { el('pdfArea').classList.toggle('hidden'); }
         function toggleStats() { el('statsSidebar').classList.toggle('active'); }
 
+        function pdfRequestURL(student, revision) {
+            return api + '/pdf/' + encodeURIComponent(student.id) + '?revision=' + encodeURIComponent(revision);
+        }
+
+        function preloadNextPDF(loadId) {
+            const next = nextInQueue(reviewQueue(state.appData.students, state.reviewFilter), state.currentIndex, true);
+            if (!next?.has_pdf) return;
+            const controller = new AbortController();
+            state.preloadAbort = controller;
+            const { signal } = controller;
+            setTimeout(async () => {
+                if (signal.aborted || state.loadId !== loadId || state.saving) return;
+                try {
+                    const snapshot = await fetch(documentRoute(next), { signal });
+                    if (!snapshot.ok) return;
+                    const { revision, has_pdf } = await snapshot.json();
+                    if (!has_pdf || signal.aborted) return;
+                    const limit = 4 * 1024 * 1024;
+                    const response = await fetch(pdfRequestURL(next, revision), {
+                        signal,
+                        headers: { Range: 'bytes=0-' + (limit - 1) },
+                    });
+                    const range = /^bytes 0-(\d+)\/(\d+)$/.exec(response.headers.get('Content-Range') || '');
+                    const length = Number(response.headers.get('Content-Length'));
+                    const complete = response.status === 200 || (response.status === 206 && range && Number(range[1]) + 1 === Number(range[2]));
+                    if (!complete || !length || length > limit) {
+                        await response.body?.cancel();
+                        return;
+                    }
+                    const blob = await response.blob();
+                    if (!signal.aborted && state.loadId === loadId) state.preloadedPDF = { id: next.id, revision, blob };
+                } catch {
+                    // Preloading is optional. The selected student uses the normal fetch path.
+                }
+            }, 350);
+        }
+
+        function pdfViewerURL(source, student) {
+            const query = new URLSearchParams({ file: source, position: assignment + '/' + student.id });
+            return '/viewer/?' + query.toString();
+        }
+
         function openPDFTab() {
             const student = currentStudent();
-            if (student.has_pdf) window.open(`${api}/pdf/${encodeURIComponent(student.id)}`, '_blank');
+            if (student.has_pdf) {
+                const source = pdfRequestURL(student, student.revision);
+                window.open(pdfViewerURL(source, student), '_blank', 'noopener');
+            }
         }
 
         function toggleSearch() {

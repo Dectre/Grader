@@ -301,7 +301,7 @@ func (l *lanAccess) handleJoin(w http.ResponseWriter, r *http.Request) {
 func allowedLANRequest(r *http.Request) bool {
 	path := r.URL.Path
 	if r.Method == "GET" || r.Method == "HEAD" {
-		if path == "/" || path == "/api/assignments" || strings.HasPrefix(path, "/fonts/") {
+		if path == "/" || path == "/api/assignments" || strings.HasPrefix(path, "/fonts/") || strings.HasPrefix(path, "/viewer/") {
 			return true
 		}
 	} else if r.Method == "POST" && path == "/api/select" {

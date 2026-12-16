@@ -49,6 +49,10 @@ func (s *Server) setupRoutes() {
 		s.router.StaticFS("/fonts", http.FS(subFS))
 	}
 
+	if viewFS, err := fs.Sub(s.staticFS, "viewer"); err == nil {
+		s.router.StaticFS("/viewer", http.FS(viewFS))
+	}
+
 	s.router.GET("/api/assignments", s.handleListAssignments)
 	s.router.POST("/api/assignments", s.handleCreateAssignment)
 	s.router.POST("/api/select", s.handleSelectAssignment)

@@ -1,0 +1,39 @@
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  font: 14px system-ui, sans-serif;
+  color: #e6edf3;
+  background: #161b22;
+  color-scheme: dark;
+}
+#viewerTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem;
+  padding: .5rem;
+  border-bottom: 1px solid #30363d;
+}
+#viewerTools button, #viewerTools select, #viewerTools input, #openOriginal, .thumbnail {
+  color: inherit;
+  background: #21262d;
+  border: 1px solid #30363d;
+  border-radius: .35rem;
+  font: inherit;
+  padding: .35rem .5rem;
+}
+#openOriginal { text-decoration: none; }
+#viewerTools button, #openOriginal, .thumbnail { cursor: pointer; }
+#viewerTools [aria-pressed=true], .thumbnail[aria-current=page] { border-color: #58a6ff; }
+#viewerTools input { width: 4.2rem; }
+#viewerStatus { min-height: .4rem; padding: 0 .5rem; }
+main { display: flex; min-height: 0; }
+#thumbnails { flex: 0 0 min(24vw, 8rem); padding: .3rem; overflow: auto; }
+.thumbnail { display: grid; width: 100%; min-height: 7rem; place-items: center; margin: .25rem 0; }
+.thumbnail canvas { max-width: 100%; height: auto; }
+#pageShell { position: relative; flex: 1; min-width: 0; }
+#viewerContainer { position: absolute; inset: 0; overflow: auto; background: #30363d; }
+#viewerContainer.pan { cursor: grab; }
+#viewerContainer.dragging { cursor: grabbing; }
