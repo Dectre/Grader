@@ -1,6 +1,7 @@
 package api
 
 import (
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -124,56 +125,49 @@ func (s *Server) handleGetDataFile(c *gin.Context) {
 	c.JSON(200, gin.H{"content": string(data)})
 }
 
-func (s *Server) handleUploadDataFile(c *gin.Context) {
-	item, valid := resolve(c, c.Param("name"))
-	if !valid {
-		return
-	}
-	fname, ok := dataFileName(c.Param("kind"))
+func (s *Server) importData(c *gin.Context, data []byte) {
+	item, ok := resolve(c, c.Param("name"))
 	if !ok {
-		c.JSON(400, gin.H{"error": "Bad Request"})
 		return
 	}
-	file, err := c.FormFile("file")
-	if err != nil || file == nil {
-		c.JSON(400, gin.H{"error": "No file"})
+	preview := c.Query("preview") == "1"
+	n, err := manager.ImportCSV(item.Path(), c.Param("kind"), data, preview)
+	if err != nil {
+		c.JSON(422, gin.H{"error": err.Error()})
 		return
 	}
-	dataDir := filepath.Join(item.Path(), "Data")
-	os.MkdirAll(dataDir, 0755)
-	if err := c.SaveUploadedFile(file, filepath.Join(dataDir, fname)); err != nil {
-		c.JSON(500, gin.H{"error": "Save failed"})
+	if !preview {
+		delete(s.sessions, item.ID)
+	}
+	c.JSON(200, gin.H{"accepted": n, "rejected": 0, "preview": preview})
+}
+
+func (s *Server) handleUploadDataFile(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, manager.CSVLimit+(1<<20))
+	file, _, err := c.Request.FormFile("file")
+	if err != nil {
+		c.JSON(400, gin.H{"error": "Choose a CSV up to 8 MiB"})
 		return
 	}
-	delete(s.sessions, c.Param("name"))
-	c.JSON(200, gin.H{"status": "success"})
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, manager.CSVLimit+1))
+	if err != nil {
+		c.JSON(400, gin.H{"error": "Cannot read upload"})
+		return
+	}
+	s.importData(c, data)
 }
 
 func (s *Server) handleSetDataText(c *gin.Context) {
-	item, valid := resolve(c, c.Param("name"))
-	if !valid {
-		return
-	}
-	fname, ok := dataFileName(c.Param("kind"))
-	if !ok {
-		c.JSON(400, gin.H{"error": "Bad Request"})
-		return
-	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2*manager.CSVLimit)
 	var body struct {
 		Content string `json:"content"`
 	}
-	if err := c.BindJSON(&body); err != nil {
-		c.JSON(400, gin.H{"error": "Bad Request"})
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(400, gin.H{"error": "Cannot read editor content"})
 		return
 	}
-	dataDir := filepath.Join(item.Path(), "Data")
-	os.MkdirAll(dataDir, 0755)
-	if err := os.WriteFile(filepath.Join(dataDir, fname), []byte(body.Content), 0644); err != nil {
-		c.JSON(500, gin.H{"error": "Write failed"})
-		return
-	}
-	delete(s.sessions, c.Param("name"))
-	c.JSON(200, gin.H{"status": "success"})
+	s.importData(c, []byte(body.Content))
 }
 
 func (s *Server) handleUploadPDFs(c *gin.Context) {

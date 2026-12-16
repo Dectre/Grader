@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/Go-1.21+-00ADD8?style=flat-square&logo=go&logoColor=white"/>
+  <img src="https://img.shields.io/badge/Go-1.26.5+-00ADD8?style=flat-square&logo=go&logoColor=white"/>
   <img src="https://img.shields.io/badge/Gin-Web_Framework-blue?style=flat-square"/>
   <img src="https://img.shields.io/github/v/release/Dectre/Grader?style=flat-square&color=green"/>
   <img src="https://img.shields.io/github/license/Dectre/Grader?style=flat-square"/>
@@ -135,12 +135,16 @@ You don't create this structure manually — the app **prompts** you to create a
 
 ### For Developers
 
-Requires **Go 1.21+**.
+Requires **Go 1.26.5+**. Use Node 24 or newer for the UI tests only.
 
 ```bash
 git clone https://github.com/Dectre/Grader.git
 cd Grader
-go mod tidy
+go mod download
+go mod verify
+go test -count=1 ./...
+go vet ./...
+node --test tests/*.test.mjs
 
 # Build
 go build -o Grader.exe          # Windows
@@ -158,6 +162,12 @@ Run it:
 ---
 
 ## 🗃️ Input Files
+
+Preview checks the entire UTF-8 input (8 MiB maximum) before applying it.
+Cancel leaves the assignment unchanged. A validation error identifies the
+first problem row. Once reports exist, use a separate assignment for changed
+inputs. The previous input is retained beside the new one with a .bak suffix.
+English First name, Last name and Username are also supported.
 
 ### `students.csv`
 Moodle's student export format. Must have these columns (UTF-8 with or without BOM):
@@ -191,7 +201,7 @@ Two ways to import:
 - **Bulk zip upload** (recommended): upload the Moodle zip; the parent folder and filename are retained in each imported name.
 - **Multiple PDFs**: drop several PDFs at once.
 
-The app matches each PDF to a student by searching the filename for the student's first and last name (ignoring spaces, underscores, and ZWNJ characters).
+Use an exact student ID such as `0003.pdf` or a unique full name. The matcher normalizes Persian and Arabic letter variants, case and spacing. It leaves ambiguous names, conflicting identifiers and multiple candidates unassigned for review. Moodle participant numbers are separate from student IDs.
 
 ---
 
@@ -245,6 +255,16 @@ location and inspect output/grades.csv.bak. This is the previous snapshot and
 may omit the most recent edit. Restore a verified copy as output/grades.csv,
 keeping the original roster and rubric, and reopen to check grades. The format
 is unchanged. Restore the entire backup to roll back.
+
+### Workbook-only recovery
+
+When neither grades.csv nor its backup exists, Grader reads the legacy
+grades.xlsx layout (questions in row 1, identity headers in row 7).
+It recomputes totals from marks and treats explicit absence or numeric marks,
+including zero, as recorded submissions. An empty row remains pending.
+A comment alone has ambiguous status. Review the original and restore a
+verified CSV in that case. Opening never regenerates the source workbook.
+Back up the original before saving or exporting again.
 
 ## Sample data and upgrades
 

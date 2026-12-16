@@ -30,8 +30,6 @@ const (
 	colWidthDesc     = 50
 	colWidthCheck    = 14
 	colWidthFlag     = 12
-
-	hugeNum = "10^9"
 )
 
 type ExcelBuilder struct {
@@ -219,16 +217,20 @@ func (b *ExcelBuilder) writeTotalStatFormulas() {
 	if len(b.questions) == 0 {
 		return
 	}
-	dr := b.dataRange(b.totColName)
-	fgr := b.dataRange(b.fgColName)
-	n := fmt.Sprintf(`SUMPRODUCT((%s="%s")*1)`, fgr, checkOn)
-	b.xf.SetCellFormula(b.sheet, b.totColName+"2", fmt.Sprintf(`=COUNTIF(%s, "%s")`, fgr, checkOn))
-	b.xf.SetCellFormula(b.sheet, b.totColName+"3", fmt.Sprintf(`=IFERROR(AVERAGEIF(%s, "%s", %s), 0)`, fgr, checkOn, dr))
-	b.xf.SetCellFormula(b.sheet, b.totColName+"4", fmt.Sprintf(
-		`=IFERROR(IF(%[1]s=0, 0, (SUMPRODUCT(SMALL(IF(%[2]s="%[4]s", %[3]s, %[5]s), INT((%[1]s+1)/2))) + SUMPRODUCT(SMALL(IF(%[2]s="%[4]s", %[3]s, %[5]s), INT((%[1]s+2)/2)))) / 2), 0)`,
-		n, fgr, dr, checkOn, hugeNum))
-	b.xf.SetCellFormula(b.sheet, b.totColName+"5", fmt.Sprintf(`=IFERROR(SUMPRODUCT(MAX((%s="%s")*%s)), 0)`, fgr, checkOn, dr))
-	b.xf.SetCellFormula(b.sheet, b.totColName+"6", fmt.Sprintf(`=IFERROR(IF(%s=0, 0, SUMPRODUCT(MIN(IF(%s="%s", %s, %s)))), 0)`, n, fgr, checkOn, dr, hugeNum))
+	// A hidden numeric range avoids implicit intersection of array formulas
+	// in desktop Excel. Absent rows still display zero in the visible total.
+	helper, _ := excelize.ColumnNumberToName(b.maxC + 1)
+	b.xf.SetCellStr(b.sheet, helper+"1", "_CompletedTotal")
+	b.xf.SetColVisible(b.sheet, helper, false)
+	for row := b.dataStartRow; row <= b.maxR; row++ {
+		formula := fmt.Sprintf(`=IF(%s%d="%s","",IF(%s%d="%s",%s%d,""))`,
+			b.nsColName, row, checkOn, b.fgColName, row, checkOn, b.totColName, row)
+		b.xf.SetCellFormula(b.sheet, fmt.Sprintf("%s%d", helper, row), formula)
+	}
+	for i, fn := range []string{"COUNT", "AVERAGE", "MEDIAN", "MAX", "MIN"} {
+		cell := fmt.Sprintf("%s%d", b.totColName, i+2)
+		b.xf.SetCellFormula(b.sheet, cell, fmt.Sprintf("=IFERROR(%s(%s),0)", fn, b.dataRange(helper)))
+	}
 }
 
 func (b *ExcelBuilder) dataRange(colName string) string {
