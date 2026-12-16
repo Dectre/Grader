@@ -26,8 +26,8 @@ func nameKey(value string) string {
 	}, value)
 }
 
-// Build both indexes once. A filename must identify exactly one student,
-// and the student must have exactly one candidate. Never break ties by time.
+// Build both indexes once. Accept a unique candidate or verified copies of
+// the canonical ID-based file. Never break ties by modification time.
 func (dm *DataManager) matchDocuments() error {
 	byID := map[string]*models.Student{}
 	byName := map[string][]*models.Student{}
@@ -114,10 +114,55 @@ func (dm *DataManager) matchDocuments() error {
 		}
 	}
 	for s, files := range matches {
-		if _, override := dm.documentLinks[s.ID]; !override && len(files) == 1 {
-			s.PDFPath = filepath.Join(dm.PDFDir, files[0])
+		if _, override := dm.documentLinks[s.ID]; override {
+			continue
+		}
+		if name := dm.matchCandidate(s.ID, files); name != "" {
+			s.PDFPath = filepath.Join(dm.PDFDir, name)
 			s.HasPDF = true
 		}
 	}
 	return nil
+}
+
+func (dm *DataManager) matchCandidate(id string, files []string) string {
+	if len(files) == 1 {
+		return files[0]
+	}
+
+	var canonical string
+	for _, name := range files {
+		stem := strings.TrimSuffix(name, filepath.Ext(name))
+		if stem == id {
+			if canonical != "" {
+				return ""
+			}
+			canonical = name
+			continue
+		}
+		suffix, ok := strings.CutPrefix(stem, id+" (")
+		number, closed := strings.CutSuffix(suffix, ")")
+		if !ok || !closed || number == "" || strings.ContainsFunc(number, func(r rune) bool { return r < '0' || r > '9' }) {
+			return ""
+		}
+	}
+	if canonical == "" {
+		return ""
+	}
+
+	// Only Windows-style copies with the same PDF contents are equivalent.
+	_, version, _, err := dm.ReadPDF(canonical)
+	if err != nil {
+		return ""
+	}
+	for _, name := range files {
+		if name == canonical {
+			continue
+		}
+		_, copyVersion, _, err := dm.ReadPDF(name)
+		if err != nil || copyVersion != version {
+			return ""
+		}
+	}
+	return canonical
 }
