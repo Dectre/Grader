@@ -210,6 +210,18 @@ Two ways to import:
 
 Use an exact student ID such as `0003.pdf` or a unique full name. The matcher normalizes Persian and Arabic letter variants, case and spacing. It leaves ambiguous names, conflicting identifiers and multiple candidates unassigned for review. Moodle participant numbers are separate from student IDs.
 
+To resolve an ambiguous match, select the student, choose **Choose PDF**,
+preview an imported document, and confirm the link. **Unlink PDF** records
+an explicit decision and disables automatic matching for that student. A
+PDF already linked to another student becomes available after unlinking it
+there. Source files and grades are preserved. If the bytes of a manually
+linked PDF change, preview it and confirm the link again.
+
+The link file is stored in each assignment as `output/document-links.json`.
+Keep it with the assignment backup. There is no conversion of existing
+submissions. To roll back, keep this file with the backup and recheck all
+associations before using a version that only supports automatic matching.
+
 ---
 
 ## 🏗️ Architecture

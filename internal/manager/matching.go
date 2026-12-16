@@ -36,6 +36,19 @@ func (dm *DataManager) matchDocuments() error {
 		name := nameKey(s.Name + s.Surname)
 		byName[name] = append(byName[name], s)
 	}
+	reserved := make(map[string]bool)
+	for id, choice := range dm.documentLinks {
+		if choice.Name == "" {
+			continue
+		}
+		reserved[strings.ToLower(choice.Name)] = true
+		if student := byID[id]; student != nil {
+			if _, version, _, err := dm.ReadPDF(choice.Name); err == nil && version == choice.Version {
+				student.PDFPath = filepath.Join(dm.PDFDir, choice.Name)
+				student.HasPDF = true
+			}
+		}
+	}
 	entries, err := os.ReadDir(dm.PDFDir)
 	if err != nil {
 		return err
@@ -43,7 +56,7 @@ func (dm *DataManager) matchDocuments() error {
 	matches := map[*models.Student][]string{}
 	for _, entry := range entries {
 		ext := filepath.Ext(entry.Name())
-		if !entry.Type().IsRegular() || !strings.EqualFold(ext, ".pdf") {
+		if reserved[strings.ToLower(entry.Name())] || !entry.Type().IsRegular() || !strings.EqualFold(ext, ".pdf") {
 			continue
 		}
 		stem := strings.TrimSuffix(entry.Name(), ext)
@@ -98,7 +111,7 @@ func (dm *DataManager) matchDocuments() error {
 		}
 	}
 	for s, files := range matches {
-		if len(files) == 1 {
+		if _, override := dm.documentLinks[s.ID]; !override && len(files) == 1 {
 			s.PDFPath = filepath.Join(dm.PDFDir, files[0])
 			s.HasPDF = true
 		}

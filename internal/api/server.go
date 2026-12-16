@@ -65,6 +65,9 @@ func (s *Server) setupRoutes() {
 	grading.POST("/student/:id/submit", s.scoped((*gradingSession).handleSubmit))
 	grading.POST("/student/:id/flag", s.scoped((*gradingSession).handleFlag))
 	grading.POST("/student/:id/upload", s.scoped((*gradingSession).handleUpload))
+	grading.GET("/student/:id/documents", s.scoped((*gradingSession).handleDocumentOptions))
+	grading.GET("/student/:id/document-preview", s.scoped((*gradingSession).handleDocumentPreview))
+	grading.POST("/student/:id/document", s.scoped((*gradingSession).handleDocumentChoice))
 	grading.GET("/pdf/:id", s.scoped((*gradingSession).handleGetPDF))
 	grading.GET("/download/grades", s.scoped((*gradingSession).handleDownloadGrades))
 	grading.GET("/download/pdf_view", s.scoped((*gradingSession).handlePDFView))
@@ -163,6 +166,7 @@ func (s *gradingSession) handleGetStudent(c *gin.Context) {
 	}
 	c.JSON(200, gin.H{
 		"grades": st.Grades, "revision": s.revisions[id],
+		"has_pdf":       st.HasPDF,
 		"description":   st.Description,
 		"not_submitted": st.NotSubmitted,
 		"is_submitted":  st.IsSubmitted,
@@ -210,6 +214,12 @@ func (s *gradingSession) handleSubmit(c *gin.Context) {
 		grade, ok := v.(float64)
 		if !ok || math.IsNaN(grade) || math.IsInf(grade, 0) || grade < 0 || grade > limit || absent {
 			c.JSON(422, gin.H{"error": fmt.Sprintf("Invalid grade for %s. Use a number from 0 to %g, or leave blank for absence.", q, limit)})
+			return
+		}
+	}
+	if choice, manual := s.dm.DocumentChoice(id); manual && choice.Name != "" && !absent {
+		if _, version, _, err := s.dm.ReadPDF(choice.Name); err != nil || version != choice.Version {
+			c.JSON(409, gin.H{"error": "Linked PDF changed. Choose and preview the document again."})
 			return
 		}
 	}
@@ -276,13 +286,10 @@ func (s *gradingSession) handleUpload(c *gin.Context) {
 		return
 	}
 	defer file.Close()
-	name := student.ID + ".pdf"
-	if err := manager.SavePDFToDir(file, s.dm.PDFDir, name); err != nil {
-		c.JSON(422, gin.H{"error": "Invalid PDF or original already exists"})
+	if err := s.dm.UploadDocument(id, file); err != nil {
+		c.JSON(422, gin.H{"error": "Could not import and link PDF. Check the file and output folder."})
 		return
 	}
-	student.PDFPath = filepath.Join(s.dm.PDFDir, name)
-	student.HasPDF = true
 	s.advance(c, id)
 	s.dm.Touch()
 	c.JSON(200, gin.H{"status": "success"})
@@ -295,10 +302,22 @@ func (s *gradingSession) handleGetPDF(c *gin.Context) {
 		c.JSON(404, gin.H{"error": "Not Found"})
 		return
 	}
+	if revision := c.Query("revision"); revision != "" && revision != s.revisions[id] {
+		c.JSON(409, gin.H{"error": "Document selection changed. Reselect the student."})
+		return
+	}
+	name := filepath.Base(st.PDFPath)
+	if choice, manual := s.dm.DocumentChoice(id); manual {
+		data, version, modified, err := s.dm.ReadPDF(name)
+		if err != nil || version != choice.Version {
+			c.JSON(409, gin.H{"error": "Linked PDF changed. Preview it again before grading."})
+			return
+		}
+		writeInlinePDF(c, name, data, modified)
+		return
+	}
 	c.Header("Content-Disposition", "inline")
-	c.Header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
-	c.Header("Pragma", "no-cache")
-	c.Header("Expires", "0")
+	c.Header("Cache-Control", "no-store")
 	c.File(st.PDFPath)
 }
 
