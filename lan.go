@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"grader/internal/api"
 )
 
 const pairingCookie = "grader_device"
@@ -224,22 +226,22 @@ func (l *lanAccess) join(code, name string) (string, error) {
 	return token, nil
 }
 
-func (l *lanAccess) device(r *http.Request) (registered, approved bool) {
+func (l *lanAccess) device(r *http.Request) (registered, approved bool, name string) {
 	cookie, err := r.Cookie(pairingCookie)
 	if err != nil {
-		return false, false
+		return false, false, ""
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.stopped {
-		return false, false
+		return false, false, ""
 	}
 	l.prune(l.now())
 	d := l.devices[cookie.Value]
 	if d == nil {
-		return false, false
+		return false, false, ""
 	}
-	return true, d.Approved
+	return true, d.Approved, d.Name
 }
 
 func (l *lanAccess) remote(next http.Handler) http.Handler {
@@ -256,7 +258,7 @@ func (l *lanAccess) remote(next http.Handler) http.Handler {
 			l.handleJoin(w, r)
 			return
 		}
-		registered, approved := l.device(r)
+		registered, approved, deviceName := l.device(r)
 		if r.URL.Path == "/pair" || (!approved && r.URL.Path == "/") {
 			if approved {
 				http.Redirect(w, r, "/", http.StatusSeeOther)
@@ -271,7 +273,7 @@ func (l *lanAccess) remote(next http.Handler) http.Handler {
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, api.WithHistoryActor(r, "Paired device: "+deviceName))
 	})
 }
 

@@ -324,6 +324,20 @@ the entire assignment before experimenting on existing grades. The driver
 is [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite), distributed
 under BSD-3-Clause and usable without CGO. See [SQLite license notices](licenses/sqlite/).
 
+## Grade history
+
+Open **Grade history** on a migrated assignment to see who changed a grade
+or flag, when it changed, and the previous and current values. Use Undo or
+Redo to correct one student's record. Add a reason when useful. Corrections
+are recorded as new history entries and remain available after reopening.
+The history view lists the latest 30 events. A changed PDF link prevents
+undoing grades across that document boundary.
+
+Launch with `-grader-name "Name"` to label changes from the host. Changes
+from a paired device carry its approved device label. The history view and
+corrections are available on the host. Earlier grades become the starting
+state at migration. Rolling back storage archives the history with SQLite.
+
 ## Recovering unfinished grading
 
 On the host, Grader saves a draft after a short pause and when switching

@@ -16,7 +16,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const sqliteSchemaVersion = 1
+const sqliteSchemaVersion = 2
 
 const schemaV1 = `
 CREATE TABLE assignment (folder TEXT PRIMARY KEY) STRICT;
@@ -108,7 +108,7 @@ func verifySchema(db *sql.DB, folder string) error {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version != sqliteSchemaVersion {
+	if version != 1 && version != sqliteSchemaVersion {
 		return fmt.Errorf("unsupported SQLite schema %d", version)
 	}
 	var actual string
@@ -283,6 +283,9 @@ func createSQLite(path string, dm *DataManager) error {
 		if _, err := tx.Exec(schemaV1); err != nil {
 			return err
 		}
+		if err := upgradeHistory(tx); err != nil {
+			return err
+		}
 		if _, err := tx.Exec("INSERT INTO assignment(folder) VALUES (?)", filepath.Base(dm.AssignmentDir)); err != nil {
 			return err
 		}
@@ -319,6 +322,9 @@ func (dm *DataManager) changeSQLiteStudent(id string, apply func(*sql.Tx) error)
 		return err
 	}
 	err = sqliteTransaction(db, func(tx *sql.Tx) error {
+		if err := upgradeHistory(tx); err != nil {
+			return err
+		}
 		bumped, err := tx.Exec("UPDATE student SET version=version+1 WHERE id=? AND version=?", id, dm.sqliteVersions[id])
 		if err != nil {
 			return err
@@ -338,7 +344,7 @@ func (dm *DataManager) changeSQLiteStudent(id string, apply func(*sql.Tx) error)
 	return err
 }
 
-func (dm *DataManager) saveSQLiteStudent(row *models.Student) error {
+func (dm *DataManager) saveSQLiteStudent(before, row *models.Student, action string, source int64, actor AuditActor) error {
 	return dm.changeSQLiteStudent(row.ID, func(tx *sql.Tx) error {
 		if _, err := tx.Exec("UPDATE student SET submitted=?,absent=?,flagged=?,description=? WHERE id=?",
 			row.IsSubmitted, row.NotSubmitted, row.Flagged, row.Description, row.ID); err != nil {
@@ -347,7 +353,10 @@ func (dm *DataManager) saveSQLiteStudent(row *models.Student) error {
 		if _, err := tx.Exec("DELETE FROM mark WHERE student_id=?", row.ID); err != nil {
 			return err
 		}
-		return insertMarks(tx, row)
+		if err := insertMarks(tx, row); err != nil {
+			return err
+		}
+		return dm.recordEvent(tx, row.ID, action, source, actor, gradeSnapshot(before), gradeSnapshot(row))
 	})
 }
 
