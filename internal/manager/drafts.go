@@ -14,12 +14,13 @@ import (
 var ErrDraftConflict = errors.New("Draft changed in another tab. Review it before replacing it.")
 
 type Draft struct {
-	ID           string         `json:"id"`
-	Base         string         `json:"base"`
-	SavedAt      time.Time      `json:"saved_at"`
-	Grades       map[string]any `json:"grades"`
-	Comments     string         `json:"comments"`
-	NotSubmitted bool           `json:"not_submitted"`
+	ID            string            `json:"id"`
+	Base          string            `json:"base"`
+	SavedAt       time.Time         `json:"saved_at"`
+	Grades        map[string]any    `json:"grades"`
+	QuestionNotes map[string]string `json:"question_notes,omitempty"`
+	Comments      string            `json:"comments"`
+	NotSubmitted  bool              `json:"not_submitted"`
 }
 
 func (dm *DataManager) draftPath(id string) string {

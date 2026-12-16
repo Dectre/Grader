@@ -73,7 +73,7 @@ func TestHistoryWritesUpgradeSQLiteV1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec("DROP TABLE grade_event; PRAGMA user_version=1;"); err != nil {
+	if _, err = db.Exec("DROP TABLE question_note; DROP TABLE grade_event; PRAGMA user_version=1;"); err != nil {
 		t.Fatal(err)
 	}
 	if err = db.Close(); err != nil {

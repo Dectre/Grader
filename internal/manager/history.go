@@ -42,11 +42,12 @@ type AuditActor struct {
 }
 
 type GradeSnapshot struct {
-	Grades      map[string]any `json:"grades"`
-	Description string         `json:"description"`
-	Submitted   bool           `json:"submitted"`
-	Absent      bool           `json:"absent"`
-	Flagged     bool           `json:"flagged"`
+	Grades        map[string]any    `json:"grades"`
+	QuestionNotes map[string]string `json:"question_notes,omitempty"`
+	Description   string            `json:"description"`
+	Submitted     bool              `json:"submitted"`
+	Absent        bool              `json:"absent"`
+	Flagged       bool              `json:"flagged"`
 }
 
 type GradeEvent struct {
@@ -68,7 +69,7 @@ type GradeHistory struct {
 }
 
 func gradeSnapshot(s *models.Student) GradeSnapshot {
-	return GradeSnapshot{Grades: s.Grades, Description: s.Description, Submitted: s.IsSubmitted, Absent: s.NotSubmitted, Flagged: s.Flagged}
+	return GradeSnapshot{Grades: s.Grades, Description: s.Description, QuestionNotes: s.QuestionNotes, Submitted: s.IsSubmitted, Absent: s.NotSubmitted, Flagged: s.Flagged}
 }
 
 func (dm *DataManager) HasGradeHistory() bool { return dm.sqliteVersions != nil }
@@ -79,7 +80,13 @@ func upgradeHistory(tx *sql.Tx) error {
 		return err
 	}
 	if version == 1 {
-		_, err := tx.Exec(schemaV2)
+		if _, err := tx.Exec(schemaV2); err != nil {
+			return err
+		}
+		version = 2
+	}
+	if version == 2 {
+		_, err := tx.Exec(schemaV3)
 		return err
 	}
 	if version != sqliteSchemaVersion {
@@ -251,6 +258,10 @@ func (dm *DataManager) restoreGradeSnapshot(s *models.Student, snapshot GradeSna
 		}
 		s.TotalScore += score
 	}
+	if err := ValidateQuestionNotes(s, snapshot.QuestionNotes); err != nil {
+		return err
+	}
+	s.QuestionNotes = maps.Clone(snapshot.QuestionNotes)
 	s.Description = snapshot.Description
 	s.IsSubmitted = snapshot.Submitted
 	s.NotSubmitted = snapshot.Absent

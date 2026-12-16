@@ -2,7 +2,9 @@ package manager
 
 import (
 	"encoding/csv"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"os"
@@ -196,7 +198,10 @@ func (dm *DataManager) recoverWorkbook() error {
 		return errors.New("missing worksheet columns")
 	}
 	copy(header[:3], rows[6][:3])
-	return dm.restoreRows(header, rows[dataStartRow-1:])
+	if err := dm.restoreRows(header, rows[dataStartRow-1:]); err != nil {
+		return err
+	}
+	return dm.recoverQuestionNotes(xf)
 }
 
 func (dm *DataManager) restoreRows(header []string, rows [][]string) error {
@@ -251,6 +256,17 @@ func (dm *DataManager) applySavedRow(s *models.Student, row []string, headers ma
 		return err
 	}
 	s.Description = row[headers["Description"]]
+	if col, ok := headers[dm.questionNotesColumn()]; ok && row[col] != "" {
+		if err := json.Unmarshal([]byte(row[col]), &s.QuestionNotes); err != nil {
+			return fmt.Errorf("invalid question notes for student %s: %w", s.ID, err)
+		}
+		if err := ValidateQuestionNotes(s, s.QuestionNotes); err != nil {
+			return err
+		}
+		if len(s.QuestionNotes) == 0 {
+			s.QuestionNotes = nil
+		}
+	}
 	s.IsSubmitted = s.NotSubmitted
 	for i, q := range dm.Questions {
 		raw := strings.TrimSpace(row[headers[q]])
@@ -339,12 +355,36 @@ func (dm *DataManager) SaveGrade(id string, grades map[string]interface{}, comme
 }
 
 func (dm *DataManager) SaveGradeAs(id string, grades map[string]any, comments *string, notSub *bool, actor AuditActor) error {
+	return dm.SaveGradeWithNotes(id, grades, comments, nil, notSub, actor)
+}
+
+func (dm *DataManager) SaveGradeWithNotes(id string, grades map[string]any, comments *string, notes map[string]string, notSub *bool, actor AuditActor) error {
+	if student := dm.StudentByID(id); student != nil {
+		if err := ValidateQuestionNotes(student, notes); err != nil {
+			return err
+		}
+	}
 	return dm.change(id, "grade", actor, func(s *models.Student) {
 		for q, v := range grades {
 			s.Grades[q] = v
 		}
 		if comments != nil {
 			s.Description = *comments
+		}
+		if len(notes) > 0 {
+			next := make(map[string]string, len(s.QuestionNotes))
+			maps.Copy(next, s.QuestionNotes)
+			for q, note := range notes {
+				if note == "" {
+					delete(next, q)
+				} else {
+					next[q] = note
+				}
+			}
+			s.QuestionNotes = next
+			if len(next) == 0 {
+				s.QuestionNotes = nil
+			}
 		}
 		if notSub != nil {
 			s.NotSubmitted = *notSub

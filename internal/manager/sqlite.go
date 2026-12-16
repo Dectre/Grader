@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
 	"os"
@@ -16,7 +17,17 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const sqliteSchemaVersion = 2
+const sqliteSchemaVersion = 3
+
+const schemaV3 = `
+CREATE TABLE question_note (
+ student_id TEXT NOT NULL REFERENCES student(id),
+ question TEXT NOT NULL REFERENCES rubric(name),
+ note TEXT NOT NULL CHECK (note <> ''),
+ PRIMARY KEY (student_id, question)
+) STRICT;
+PRAGMA user_version=3;
+`
 
 const schemaV1 = `
 CREATE TABLE assignment (folder TEXT PRIMARY KEY) STRICT;
@@ -108,7 +119,7 @@ func verifySchema(db *sql.DB, folder string) error {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version != 1 && version != sqliteSchemaVersion {
+	if version < 1 || version > sqliteSchemaVersion {
 		return fmt.Errorf("unsupported SQLite schema %d", version)
 	}
 	var actual string
@@ -206,6 +217,21 @@ func (dm *DataManager) loadSQLite(path string) error {
 	}); err != nil {
 		return err
 	}
+	var schema int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&schema); err != nil {
+		return err
+	}
+	if schema >= 3 {
+		if err := loadRows(db, "SELECT student_id,question,note FROM question_note", func(r *sql.Rows) error {
+			var id, question, note string
+			if err := r.Scan(&id, &question, &note); err != nil {
+				return err
+			}
+			return dm.restoreQuestionNote(id, question, note)
+		}); err != nil {
+			return err
+		}
+	}
 	dm.documentLinks = map[string]DocumentChoice{}
 	if err = loadRows(db, "SELECT student_id,name,version FROM document_link", func(r *sql.Rows) error {
 		var id string
@@ -302,6 +328,9 @@ func createSQLite(path string, dm *DataManager) error {
 			if err := insertMarks(tx, s); err != nil {
 				return err
 			}
+			if err := insertQuestionNotes(tx, s); err != nil {
+				return err
+			}
 		}
 		for id, choice := range dm.documentLinks {
 			if _, err := tx.Exec("INSERT INTO document_link (student_id,name,version) VALUES (?,?,?)", id, choice.Name, choice.Version); err != nil {
@@ -355,6 +384,14 @@ func (dm *DataManager) saveSQLiteStudent(before, row *models.Student, action str
 		}
 		if err := insertMarks(tx, row); err != nil {
 			return err
+		}
+		if !maps.Equal(before.QuestionNotes, row.QuestionNotes) {
+			if _, err := tx.Exec("DELETE FROM question_note WHERE student_id=?", row.ID); err != nil {
+				return err
+			}
+			if err := insertQuestionNotes(tx, row); err != nil {
+				return err
+			}
 		}
 		return dm.recordEvent(tx, row.ID, action, source, actor, gradeSnapshot(before), gradeSnapshot(row))
 	})
