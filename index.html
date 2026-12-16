@@ -234,6 +234,7 @@
     .document-dialog iframe { width: 100%; height: 48vh; border: 1px solid var(--border); margin: 8px 0; }
     .document-dialog .btn-row { flex-wrap: wrap; }
     .remote-grading .host-only { display: none !important; }
+    #draftComparison { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
 </style>
 </head>
 <body>
@@ -302,6 +303,13 @@
                 <textarea class="panel-body" id="txtComments" oninput="inputChanged()"></textarea>
             </div>
 
+            <div id="draftRecovery" hidden>
+                <details><summary>Compare recovered draft with saved grades</summary><pre id="draftComparison"></pre></details>
+                <div class="btn-row">
+                    <button class="btn" onclick="resolveDraft(true)">Restore draft</button>
+                    <button class="btn" onclick="resolveDraft(false)">Discard draft</button>
+                </div>
+            </div>
             <div class="btn-row" style="margin-top: auto;">
                 <button class="btn btn-clear" onclick="clearInputs()">Clear</button>
                 <div id="saveMessage" role="status" aria-live="polite"></div>
@@ -371,6 +379,7 @@
             appData: { questions: [], max_grades: [], students: [], stats: {} },
             currentIndex: 0,
             sessionEdits: Object.create(null),
+            drafts: new Map(),
             lockStates: Object.create(null),
             isDescLocked: false,
         };
@@ -505,8 +514,10 @@
             buildForm();
             updateDropdown();
             renderStats();
+            const remembered = localStorage.getItem('grader.position.' + assignment);
             const firstUnsub = state.appData.students.findIndex(s => !s.is_submitted);
-            state.currentIndex = firstUnsub !== -1 ? firstUnsub : 0;
+            const resume = state.appData.students.findIndex(s => s.id === remembered);
+            state.currentIndex = resume !== -1 ? resume : firstUnsub !== -1 ? firstUnsub : 0;
             loadStudent(state.currentIndex);
         }
 
@@ -601,6 +612,8 @@
             state.abort?.abort();
             state.abort = new AbortController();
             const { signal } = state.abort;
+            const previous = currentStudent();
+            if (previous) flushDraft(previous);
             state.currentIndex = Number(idx);
             const student = currentStudent();
             setLoading(true);
@@ -633,7 +646,10 @@
                     student.fully_graded = data.fully_graded;
                     student.flagged = data.flagged;
                 }
-                applyGradesToForm(student, draft ? draft.grades : data.grades, draft ? draft.comments : data.description, draft ? draft.not_submitted : data.not_submitted);
+                const recovered = readDraft(student, data, draft);
+                const edit = draft || recovered;
+                applyGradesToForm(student, edit ? edit.grades : data.grades, edit ? edit.comments : data.description, edit ? edit.not_submitted : data.not_submitted);
+                try { localStorage.setItem('grader.position.' + assignment, student.id); } catch {}
                 updateDropdown();
                 refreshLockUI();
                 updatePdfVisibility();
@@ -788,6 +804,109 @@
             event.target.value = '';
         }
 
+        function readDraft(student, data, local) {
+            el('draftRecovery').hidden = true;
+            if (location.protocol === 'https:' || !data.draft_base) return null;
+            let info = state.drafts.get(student.id);
+            if (!info || !local && !info.pending) {
+                info = { id: data.draft?.id || '', base: data.draft_base };
+                state.drafts.set(student.id, info);
+            }
+            if (data.draft_error) {
+                setText('saveMessage', data.draft_error);
+                return null;
+            }
+            if (local || !data.draft) return null;
+            const { grades, comments, not_submitted } = data.draft;
+            if (data.draft.base === data.draft_base) {
+                const restored = { grades, comments, not_submitted };
+                state.sessionEdits[student.id] = restored;
+                setText('saveMessage', 'Draft restored. Submit to record the grade.');
+                return restored;
+            }
+            info.compare = { saved: data, draft: data.draft };
+            const saved = { grades: data.grades, comments: data.description, not_submitted: data.not_submitted };
+            setText('draftComparison', 'Saved\n' + JSON.stringify(saved, null, 2) + '\n\nDraft\n' + JSON.stringify({grades, comments, not_submitted}, null, 2));
+            el('draftRecovery').hidden = false;
+            return null;
+        }
+
+        function queueDraft(student) {
+            const info = state.drafts.get(student.id);
+            if (!info || info.compare) return;
+            info.pending = state.sessionEdits[student.id];
+            clearTimeout(info.timer);
+            info.timer = setTimeout(() => flushDraft(student), 350);
+        }
+
+        function writeDraft(student, info, body, keepalive, revision) {
+            const next = async () => {
+                const payload = JSON.stringify({ ...body, base: info.base, expected: info.id });
+                const response = await fetch(documentRoute(student) + '/draft', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'If-Match': revision || student.revision },
+                    body: payload,
+                    keepalive: keepalive && new TextEncoder().encode(payload).length <= 56 * 1024
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error);
+                info.id = data.draft?.id || '';
+                if (currentStudent() === student && data.draft && !state.saving && state.sessionEdits[student.id] === body) setText('saveMessage','Draft saved locally.');
+            };
+            const writing = (info.writing || Promise.resolve()).then(next);
+            info.writing = writing.catch(error => {
+                if (currentStudent() === student) setText('saveMessage', error.message || 'Could not save draft.');
+            });
+            return writing;
+        }
+
+        function flushDraft(student, keepalive = false) {
+            const info = state.drafts.get(student.id);
+            if (!info?.pending || info.compare) return;
+            clearTimeout(info.timer);
+            const edit = info.pending;
+            info.pending = null;
+            return writeDraft(student, info, edit, keepalive).catch(() => {
+                if (state.sessionEdits[student.id] === edit) info.pending ||= edit;
+            });
+        }
+
+        function discardSavedDraft(student) {
+            const info = state.drafts.get(student.id);
+            if (!info || info.compare) return;
+            clearTimeout(info.timer);
+            info.pending = null;
+            if (info.id || info.writing) writeDraft(student, info, { discard: true }, false).catch(() => {});
+        }
+
+        async function resolveDraft(restore) {
+            const student = currentStudent();
+            const info = state.drafts.get(student.id);
+            if (!info?.compare || !confirm(restore ? 'Restore this draft for editing?' : 'Discard the recovered draft?')) return;
+            const { saved, draft } = info.compare;
+            if (restore) {
+                const grades = Object.create(null);
+                for (const q of state.appData.questions) grades[q] = draft.grades[q] ?? saved.grades[q] ?? '';
+                state.sessionEdits[student.id] = { grades, comments: draft.comments, not_submitted: draft.not_submitted };
+                info.compare = null;
+                el('draftRecovery').hidden = true;
+                applyGradesToForm(student, grades, draft.comments, draft.not_submitted);
+                queueDraft(student);
+                updateStatusLabel();
+            } else {
+                try {
+                    await writeDraft(student, info, { discard: true }, false);
+                    if (currentStudent() === student) el('draftRecovery').hidden = true;
+                    info.compare = null;
+                    if (state.sessionEdits[student.id]) queueDraft(student);
+                } catch {}
+            }
+        }
+
+        window.addEventListener('pagehide', () => {
+            for (const student of state.appData.students) flushDraft(student, true);
+        });
+
         function readFormGrades() {
             const grades = Object.create(null);
             let total = 0;
@@ -813,6 +932,7 @@
                 comments: getVal('txtComments'),
                 not_submitted: isChecked('cbNotSubmitted'),
             };
+            queueDraft(student);
             updateDropdown();
             updateStatusLabel(total);
             updatePdfVisibility();
@@ -885,8 +1005,15 @@
                 student.is_submitted = true;
                 student.not_submitted = payload.not_submitted;
                 student.fully_graded = payloadFullyGraded(payload);
+                const info = state.drafts.get(student.id);
+                if (info) info.base = data.draft_base;
                 const unchanged = state.sessionEdits[student.id] === payload;
-                if (unchanged) delete state.sessionEdits[student.id];
+                if (unchanged) {
+                    delete state.sessionEdits[student.id];
+                    discardSavedDraft(student);
+                } else {
+                    queueDraft(student);
+                }
                 setText('saveMessage', data.report_error || (unchanged ? 'Saved.' : 'Newer edits are unsaved.'));
                 updateDropdown();
                 renderStats();
@@ -915,6 +1042,7 @@
         }
         function toggleLock(q) {
             setLockUI(q, !storeFor(currentStudent().id)[q]);
+            rememberLocks();
             syncLockAll();
         }
         function toggleDescLock() {
@@ -922,6 +1050,7 @@
             store.desc = !store.desc;
             el('btnLockDesc').innerText = store.desc ? "🔒" : "🔓";
             el('txtComments').disabled = store.desc;
+            rememberLocks();
             syncLockAll();
         }
         function toggleLockAll() {
@@ -931,6 +1060,7 @@
             store.desc = target;
             el('btnLockDesc').innerText = target ? "🔒" : "🔓";
             el('txtComments').disabled = target;
+            rememberLocks();
             syncLockAll();
         }
         function syncLockAll() {
@@ -1014,7 +1144,16 @@
         }
 
         async function switchAssignment() {
-            if (!confirm("Switch assignment? Unsaved changes will be lost.")) return;
+            if (location.protocol === 'https:') {
+                if (!confirm('Switch assignment? Submit any grades you want to keep.')) return;
+            } else {
+                await Promise.all(state.appData.students.map(student => flushDraft(student)));
+                const pending = state.appData.students.some(student => {
+                    const info = state.drafts.get(student.id);
+                    return info?.pending || (info?.compare && hasSessionEdit(student.id));
+                });
+                if (pending && !confirm('Some edits could not be saved as drafts. Leave anyway?')) return;
+            }
             location.href = '/';
         }
 
@@ -1063,8 +1202,17 @@
         }
 
         function storeFor(id) {
-            if (!state.lockStates[id]) state.lockStates[id] = Object.create(null);
+            if (!state.lockStates[id]) {
+                let saved;
+                try { saved = JSON.parse(localStorage.getItem('grader.locks.' + assignment + '.' + id)); } catch {}
+                state.lockStates[id] = Object.assign(Object.create(null), saved);
+            }
             return state.lockStates[id];
+        }
+
+        function rememberLocks() {
+            const id = currentStudent().id;
+            try { localStorage.setItem('grader.locks.' + assignment + '.' + id, JSON.stringify(storeFor(id))); } catch {}
         }
 
         function refreshLockUI() {
