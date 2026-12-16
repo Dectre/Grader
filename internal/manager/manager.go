@@ -33,6 +33,7 @@ type DataManager struct {
 	documentLinks map[string]DocumentChoice
 	AssignmentDir string
 	Students      []*models.Student
+	studentIndex  map[string]int
 	Questions     []string
 	MaxGrades     []float64
 	OutputDir     string
@@ -82,8 +83,11 @@ func NewDataManager(assignmentDir string) (*DataManager, bool) {
 	if err != nil {
 		return nil, false
 	}
+	dm.studentIndex = make(map[string]int, len(students))
 	for i, row := range students {
-		dm.Students = append(dm.Students, dm.parseStudentRow(row, i))
+		student := dm.parseStudentRow(row, i)
+		dm.Students = append(dm.Students, student)
+		dm.studentIndex[student.ID] = i
 	}
 	if err := dm.loadDocumentLinks(); err != nil {
 		return nil, false
@@ -191,7 +195,7 @@ func (dm *DataManager) restoreRows(header []string, rows [][]string) error {
 			row = append(row, "")
 		}
 		id := utils.CleanID(row[headers["Student ID"]])
-		student := dm.findStudent(id)
+		student := dm.StudentByID(id)
 		if student == nil || seen[id] {
 			return errors.New("roster mismatch")
 		}
@@ -250,43 +254,46 @@ func (dm *DataManager) applySavedRow(s *models.Student, row []string, headers ma
 	return nil
 }
 
-func (dm *DataManager) findStudent(id string) *models.Student {
-	for _, s := range dm.Students {
-		if s.ID == id {
-			return s
-		}
+// StudentByID returns the current row. Writes may replace the row pointer
+// without changing its roster position or updating the index.
+func (dm *DataManager) StudentByID(id string) *models.Student {
+	index, ok := dm.studentIndex[id]
+	if !ok {
+		return nil
 	}
-	return nil
+	return dm.Students[index]
 }
 
 func (dm *DataManager) recalcFullyGraded() {
-	for _, s := range dm.Students {
-		if s.NotSubmitted || len(dm.Questions) == 0 {
-			s.FullyGraded = false
-			continue
-		}
-		full := true
-		for _, q := range dm.Questions {
-			if _, ok := s.Grades[q].(float64); !ok {
-				full = false
-				break
-			}
-		}
-		s.FullyGraded = full
+	for _, student := range dm.Students {
+		dm.recalcStudent(student)
 	}
+}
+
+func (dm *DataManager) recalcStudent(student *models.Student) {
+	student.FullyGraded = false
+	if student.NotSubmitted || len(dm.Questions) == 0 {
+		return
+	}
+	for _, question := range dm.Questions {
+		if _, ok := student.Grades[question].(float64); !ok {
+			return
+		}
+	}
+	student.FullyGraded = true
 }
 
 // The API serializes access. Publish the changed row only after CSV commit.
 func (dm *DataManager) change(id string, apply func(*models.Student)) error {
-	student := dm.findStudent(id)
+	student := dm.StudentByID(id)
 	if student == nil {
 		return os.ErrNotExist
 	}
 	next := *student
 	next.Grades = maps.Clone(student.Grades)
 	apply(&next)
+	dm.recalcStudent(&next)
 	dm.Students[student.Index] = &next
-	dm.recalcFullyGraded()
 	if err := dm.writeCSVReport(); err != nil {
 		dm.Students[student.Index] = student
 		return err
