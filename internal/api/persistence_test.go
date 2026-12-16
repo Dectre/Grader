@@ -28,8 +28,11 @@ func fixture(t *testing.T) *Server {
 		}
 	}
 	t.Chdir(dir)
+	if err := os.WriteFile("Assignments/assignments.json", []byte(`{"assignments":[{"id":"HW9","name":"HW9","folder":"HW9"},{"id":"HW10","name":"HW10","folder":"HW10"}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	s := NewServer(embed.FS{})
-	dm, setup := manager.NewDataManager("Assignments/HW9")
+	dm, setup := manager.NewDataManager(filepath.Join("Assignments", "HW9"))
 	if setup {
 		t.Fatal("unexpected setup")
 	}

@@ -212,6 +212,19 @@ The `index.html`, `select.html`, and `fonts/` are **embedded** into the binary v
 
 ---
 
+## Registry upgrade and recovery
+
+Back up the entire Assignments directory before upgrading. On first read,
+legacy entries receive random stable IDs and retain their original folders.
+The original registry is kept as assignments.json.legacy and the previous
+revision as assignments.json.bak. Renaming changes the title only. New API
+clients select by ID. Archive hides a record without deleting any files.
+
+To restore an archived assignment, stop Grader, copy the folder and registry,
+remove the archived field on that ID in assignments.json, check for duplicate
+titles and restart. For rollback to a previous binary restore the entire
+pre-upgrade backup. Do not mix registry versions or rename folders by hand.
+
 ## Saving and recovery
 
 A submission is confirmed only after the CSV snapshot is replaced. Save + Next
