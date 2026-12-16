@@ -62,6 +62,7 @@ func (s *Server) setupRoutes() {
 	grading := s.router.Group("/api/v1/assignments/:assignment")
 	grading.GET("/init", s.scoped((*gradingSession).handleInit))
 	grading.GET("/student/:id", s.scoped((*gradingSession).handleGetStudent))
+	grading.POST("/student/:id/draft", s.scoped((*gradingSession).handleDraft))
 	grading.POST("/student/:id/submit", s.scoped((*gradingSession).handleSubmit))
 	grading.POST("/student/:id/flag", s.scoped((*gradingSession).handleFlag))
 	grading.POST("/student/:id/upload", s.scoped((*gradingSession).handleUpload))
@@ -164,7 +165,9 @@ func (s *gradingSession) handleGetStudent(c *gin.Context) {
 		c.JSON(404, gin.H{"error": "Not Found"})
 		return
 	}
-	c.JSON(200, gin.H{
+	draft, draftErr := s.readDraft(st)
+	data := gin.H{
+		"draft": draft, "draft_base": s.draftBase(st),
 		"grades": st.Grades, "revision": s.revisions[id],
 		"has_pdf":       st.HasPDF,
 		"description":   st.Description,
@@ -172,7 +175,11 @@ func (s *gradingSession) handleGetStudent(c *gin.Context) {
 		"is_submitted":  st.IsSubmitted,
 		"fully_graded":  st.FullyGraded,
 		"flagged":       st.Flagged,
-	})
+	}
+	if draftErr != nil {
+		data["draft_error"] = "Could not read the previous draft."
+	}
+	c.JSON(200, data)
 }
 
 func (s *gradingSession) handleSubmit(c *gin.Context) {
@@ -229,7 +236,7 @@ func (s *gradingSession) handleSubmit(c *gin.Context) {
 	}
 	s.advance(c, id)
 	s.dm.Touch()
-	result := gin.H{"status": "success", "stats": s.dm.GetStats()}
+	result := gin.H{"status": "success", "stats": s.dm.GetStats(), "draft_base": s.draftBase(s.findStudent(id))}
 	if err := s.dm.WriteExcelReport(); err != nil {
 		result["report_error"] = "Grades saved. Close the workbook and click Excel to retry."
 	}

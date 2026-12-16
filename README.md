@@ -285,6 +285,17 @@ remove the archived field on that ID in assignments.json, check for duplicate
 titles and restart. For rollback to a previous binary restore the entire
 pre-upgrade backup. Do not mix registry versions or rename folders by hand.
 
+## Recovering unfinished grading
+
+On the host, Grader saves a draft after a short pause and when switching
+students. Committing a grade still requires **Submit**. Drafts never appear
+in reports. Reopen the assignment to restore drafts that match the saved
+grade and document. If either changed, compare the draft with the saved
+version before restoring or discarding it. Keep the assignment's output
+directory with its backups. The last student and field locks are remembered
+by the browser for the same address. PDF page position and zoom depend on
+the browser's PDF viewer.
+
 ## Saving and recovery
 
 A submission is confirmed only after the CSV snapshot is replaced. Save + Next
