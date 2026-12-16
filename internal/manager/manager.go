@@ -30,6 +30,7 @@ const (
 )
 
 type DataManager struct {
+	documentLinks map[string]DocumentChoice
 	AssignmentDir string
 	Students      []*models.Student
 	Questions     []string
@@ -83,6 +84,9 @@ func NewDataManager(assignmentDir string) (*DataManager, bool) {
 	}
 	for i, row := range students {
 		dm.Students = append(dm.Students, dm.parseStudentRow(row, i))
+	}
+	if err := dm.loadDocumentLinks(); err != nil {
+		return nil, false
 	}
 	if err := dm.matchDocuments(); err != nil {
 		return nil, false

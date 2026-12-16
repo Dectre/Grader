@@ -227,7 +227,13 @@
         .help-box table { width: 100%; border-collapse: collapse; font-size: 12px; }
         .help-box td { padding: 6px 4px; border-bottom: 1px solid var(--border); }
         .help-box kbd { background: var(--bg-main); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; font-size: 11px; }
-    </style>
+        .document-dialog { width: min(840px, 94vw); max-height: 92vh; padding: 18px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-panel); color: var(--text-main); }
+    .document-dialog::backdrop { background: #0008; }
+    .document-dialog h2 { margin: 0 0 12px; }
+    .document-dialog select { width: 100%; margin: 6px 0 10px; }
+    .document-dialog iframe { width: 100%; height: 48vh; border: 1px solid var(--border); margin: 8px 0; }
+    .document-dialog .btn-row { flex-wrap: wrap; }
+</style>
 </head>
 <body>
 
@@ -272,6 +278,7 @@
                     <label style="display: flex; gap: 8px; align-items: center; font-weight: bold; cursor: pointer; margin-top: 5px;">
                         <input type="checkbox" id="cbNotSubmitted" onchange="inputChanged()"> Did Not Submit
                     </label>
+                    <button class="btn" id="btnChoosePdf" onclick="openDocumentPicker()">Choose PDF</button>
                     <button class="btn btn-flag" id="btnFlag" onclick="toggleFlag()">🏳️ Flag for Review</button>
                 </div>
             </div>
@@ -341,6 +348,19 @@
         </div>
     </div>
 
+    <dialog id="documentPicker" class="document-dialog" aria-labelledby="documentTitle">
+        <h2 id="documentTitle">Choose PDF</h2>
+        <p id="documentStudent"></p>
+        <label for="documentSelect">Imported PDFs</label>
+        <select id="documentSelect" class="student-select" onchange="previewDocument()"></select>
+        <p id="documentStatus" role="status" aria-live="polite"></p>
+        <iframe id="documentPreview" title="Selected PDF preview" hidden></iframe>
+        <div class="btn-row">
+            <button type="button" class="btn btn-submit" id="btnLinkDocument" onclick="saveDocument(false)" disabled>Link this PDF</button>
+            <button type="button" class="btn" id="btnClearDocument" onclick="saveDocument(true)" disabled>Unlink PDF</button>
+            <form method="dialog"><button class="btn" type="submit">Close</button></form>
+        </div>
+    </dialog>
     <script>
         const assignment = new URLSearchParams(location.search).get('assignment');
         const api = '/api/v1/assignments/' + encodeURIComponent(assignment);
@@ -569,7 +589,7 @@
         function setLoading(value) {
             state.loading = value;
             el('btnSubmit').disabled = value || !!state.saving;
-            for (const id of ['formArea', 'cbNotSubmitted', 'txtComments', 'btnUploadPdf', 'btnFlag']) {
+            for (const id of ['formArea', 'cbNotSubmitted', 'txtComments', 'btnUploadPdf', 'btnChoosePdf', 'btnFlag']) {
                 el(id).inert = value;
             }
         }
@@ -589,23 +609,30 @@
             state.pdfURL = null;
             const draft = state.sessionEdits[student.id];
             try {
-                const data = draft || await fetchStudentData(student);
+                const data = await fetchStudentData(student);
                 if (loadId !== state.loadId) return;
+                student.has_pdf = data.has_pdf ?? student.has_pdf;
                 if (student.has_pdf) {
-                    const res = await fetch(`${api}/pdf/${encodeURIComponent(student.id)}`, { signal });
-                    if (!res.ok) throw new Error('Document unavailable');
-                    const pdf = await res.blob();
-                    if (loadId !== state.loadId) return;
-                    state.pdfURL = URL.createObjectURL(pdf);
+                    const res = await fetch(`${api}/pdf/${encodeURIComponent(student.id)}?revision=${encodeURIComponent(data.revision)}`, { signal });
+                    if (res.ok) {
+                        const pdf = await res.blob();
+                        if (loadId !== state.loadId) return;
+                        state.pdfURL = URL.createObjectURL(pdf);
+                    } else {
+                        if (loadId !== state.loadId) return;
+                        student.has_pdf = false;
+                        setText('saveMessage', 'PDF unavailable. Use Choose PDF to review the link.');
+                    }
                 }
+                if (!draft || !student.revision) student.revision = data.revision;
                 if (!draft) {
-                    student.revision = data.revision;
                     student.is_submitted = data.is_submitted;
                     student.not_submitted = data.not_submitted;
                     student.fully_graded = data.fully_graded;
                     student.flagged = data.flagged;
                 }
-                applyGradesToForm(student, data.grades, draft ? draft.comments : data.description, data.not_submitted);
+                applyGradesToForm(student, draft ? draft.grades : data.grades, draft ? draft.comments : data.description, draft ? draft.not_submitted : data.not_submitted);
+                updateDropdown();
                 refreshLockUI();
                 updatePdfVisibility();
                 updateStatusLabel();
@@ -636,9 +663,114 @@
             }
         }
 
+        let documentPicker;
+        el('documentPicker')?.addEventListener('close', () => {
+            if (documentPicker?.previewURL) URL.revokeObjectURL(documentPicker.previewURL);
+            documentPicker = null;
+        });
+
+        function documentRoute(student) {
+            return api + '/student/' + encodeURIComponent(student.id);
+        }
+
+        async function openDocumentPicker() {
+            if (state.loading || state.saving) return;
+            const student = currentStudent();
+            if (!student) return;
+            const picker = { student, revision: student.revision };
+            documentPicker = picker;
+            el('documentPreview').hidden = true;
+            el('documentPreview').removeAttribute('src');
+            el('documentSelect').replaceChildren(new Option('Choose a file', ''));
+            el('btnLinkDocument').disabled = true;
+            el('btnClearDocument').disabled = true;
+            setText('documentStudent', student.name + ' ' + student.surname + ' (' + student.id + ')');
+            setText('documentStatus', 'Loading imported PDFs?');
+            el('documentPicker').showModal();
+            try {
+                const response = await fetch(documentRoute(student) + '/documents');
+                const data = await response.json();
+                if (documentPicker !== picker) return;
+                if (!response.ok) throw new Error(data.error);
+                if (data.revision !== picker.revision) throw new Error('Student changed. Close this dialog and reselect the student.');
+                for (const file of data.documents) {
+                    const option = new Option(file.name + (file.linked_to ? ' (linked to ' + file.linked_to + ')' : ''), file.name);
+                    option.disabled = Boolean(file.linked_to);
+                    el('documentSelect').add(option);
+                }
+                el('btnClearDocument').disabled = false;
+                setText('documentStatus', data.documents.length ? 'Preview a file before linking it.' : 'Import PDFs from assignment setup or upload one for this student.');
+            } catch (error) {
+                if (documentPicker === picker) setText('documentStatus', error.message);
+            }
+        }
+
+        async function previewDocument() {
+            const picker = documentPicker;
+            const name = el('documentSelect').value;
+            if (!picker || picker.saving) return;
+            const request = {};
+            picker.request = request;
+            picker.choice = null;
+            el('btnLinkDocument').disabled = true;
+            el('documentPreview').hidden = true;
+            el('documentPreview').removeAttribute('src');
+            if (picker.previewURL) URL.revokeObjectURL(picker.previewURL);
+            picker.previewURL = null;
+            if (!name) return;
+            setText('documentStatus', 'Loading preview?');
+            try {
+                const response = await fetch(documentRoute(picker.student) + '/document-preview?name=' + encodeURIComponent(name));
+                if (!response.ok) throw new Error((await response.json()).error);
+                const pdf = await response.blob();
+                if (documentPicker !== picker || picker.request !== request) return;
+                picker.previewURL = URL.createObjectURL(pdf);
+                const preview = el('documentPreview');
+                preview.src = picker.previewURL;
+                preview.hidden = false;
+                picker.choice = { name, version: response.headers.get('X-Document-Version') };
+                el('btnLinkDocument').disabled = !picker.choice.version;
+                setText('documentStatus', name);
+            } catch (error) {
+                if (documentPicker === picker && picker.request === request) setText('documentStatus', error.message);
+            }
+        }
+
+        async function saveDocument(detach) {
+            const picker = documentPicker;
+            if (!picker || picker.saving || (!detach && !picker.choice?.version)) return;
+            if (!confirm((detach ? 'Unlink this student?s PDF?' : 'Link the previewed PDF to this student?') + ' Saved grades and notes stay with the student.')) return;
+            picker.saving = true;
+            el('documentSelect').disabled = true;
+            el('btnLinkDocument').disabled = true;
+            el('btnClearDocument').disabled = true;
+            try {
+                const response = await fetch(documentRoute(picker.student) + '/document', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'If-Match': picker.revision },
+                    body: JSON.stringify(detach ? { name: '' } : picker.choice)
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error);
+                picker.student.revision = response.headers.get('ETag');
+                picker.student.has_pdf = data.has_pdf;
+                if (documentPicker === picker) el('documentPicker').close();
+                if (picker.student === currentStudent()) await loadStudent(state.currentIndex);
+                else updateDropdown();
+            } catch (error) {
+                if (documentPicker === picker) setText('documentStatus', error.message);
+            } finally {
+                el('documentSelect').disabled = false;
+                if (documentPicker === picker) {
+                    picker.saving = false;
+                    el('btnClearDocument').disabled = false;
+                }
+            }
+        }
+
         async function uploadPDF(event) {
             const file = event.target.files[0];
-            if (!file) return;
+            if (!file || state.loading || state.saving) return;
             const student = currentStudent();
             const formData = new FormData();
             formData.append('file', file);
