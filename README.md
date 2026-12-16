@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/Go-1.21+-00ADD8?style=flat-square&logo=go&logoColor=white"/>
+  <img src="https://img.shields.io/badge/Go-1.26.5+-00ADD8?style=flat-square&logo=go&logoColor=white"/>
   <img src="https://img.shields.io/badge/Gin-Web_Framework-blue?style=flat-square"/>
   <img src="https://img.shields.io/github/v/release/Dectre/Grader?style=flat-square&color=green"/>
   <img src="https://img.shields.io/github/license/Dectre/Grader?style=flat-square"/>
@@ -135,12 +135,16 @@ You don't create this structure manually — the app **prompts** you to create a
 
 ### For Developers
 
-Requires **Go 1.21+**.
+Requires **Go 1.26.5+**. Use Node 24 or newer for the UI tests only.
 
 ```bash
 git clone https://github.com/Dectre/Grader.git
 cd Grader
-go mod tidy
+go mod download
+go mod verify
+go test -count=1 ./...
+go vet ./...
+node --test tests/*.test.mjs
 
 # Build
 go build -o Grader.exe          # Windows
