@@ -134,7 +134,7 @@ func (dm *DataManager) WriteExcelReport() error {
 				err = closeErr
 			}
 		}()
-		if err := dm.writeQuestionNotesSheet(b.xf); err != nil {
+		if err := dm.writeQuestionSheets(b.xf); err != nil {
 			return err
 		}
 		if len(dm.Students) > 0 {
@@ -262,16 +262,17 @@ func (b *ExcelBuilder) writeStudentRow(row int, s *models.Student) {
 	for i, q := range b.questions {
 		colName, _ := excelize.ColumnNumberToName(i + firstQuestionCol)
 		cell := fmt.Sprintf("%s%d", colName, row)
-		if s.NotSubmitted {
-			b.xf.SetCellValue(b.sheet, cell, "")
-		} else if val, ok := s.Grades[q].(float64); ok {
-			b.xf.SetCellValue(b.sheet, cell, val)
-		} else {
-			b.xf.SetCellValue(b.sheet, cell, "")
-		}
+		b.xf.SetCellValue(b.sheet, cell, excelGrade(s, q))
 	}
 	b.writeStudentFlags(row, s)
 	b.writeStudentTotalFormula(row)
+}
+
+func excelGrade(student *models.Student, question string) any {
+	if mark, ok := student.Grades[question].(float64); ok && !student.NotSubmitted {
+		return mark
+	}
+	return ""
 }
 
 func (b *ExcelBuilder) writeStudentFlags(row int, s *models.Student) {

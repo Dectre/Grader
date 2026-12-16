@@ -345,8 +345,10 @@ Under **Questions**, choose a question from the grading mode menu. The
 selected question stays in view as you navigate the review queue. Use
 **Question note** for feedback on that student's answer and **Save & next**
 to save before moving to the next student. Select **All questions** to
-return to the full rubric and the general student note. Saved question
-notes appear in the **Question Notes** worksheet in the Excel export.
+return to the full rubric and the general student note. The Excel export
+has one numbered worksheet per question, in rubric order. Each worksheet
+lists every student with their name, ID, score, and saved question note.
+The general student note stays in the **Description** column on **Sheet1**.
 
 ## Grade history
 
