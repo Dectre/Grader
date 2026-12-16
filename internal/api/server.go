@@ -10,9 +10,7 @@ import (
 	"io/fs"
 	"math"
 	"net/http"
-	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -20,11 +18,6 @@ import (
 	"grader/internal/models"
 
 	"github.com/gin-gonic/gin"
-)
-
-const (
-	defaultMoodleID   = "0000000"
-	pdfFileNameFormat = "%s %s_%s_assignsubmission_file_%s.pdf"
 )
 
 type Server struct {
@@ -276,40 +269,23 @@ func (s *gradingSession) handleUpload(c *gin.Context) {
 		c.JSON(404, gin.H{"error": "Not Found"})
 		return
 	}
-	file, _ := c.FormFile("file")
-	if file == nil {
-		c.JSON(400, gin.H{"error": "No file"})
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 33<<20)
+	file, _, err := c.Request.FormFile("file")
+	if err != nil {
+		c.JSON(400, gin.H{"error": "Choose a PDF up to 32 MiB"})
 		return
 	}
-	moodleID := s.extractMoodleID()
-	newName := s.buildPDFFileName(student, moodleID)
-	path := filepath.Join(s.dm.PDFDir, newName)
-	c.SaveUploadedFile(file, path)
-	student.PDFPath = path
+	defer file.Close()
+	name := student.ID + ".pdf"
+	if err := manager.SavePDFToDir(file, s.dm.PDFDir, name); err != nil {
+		c.JSON(422, gin.H{"error": "Invalid PDF or original already exists"})
+		return
+	}
+	student.PDFPath = filepath.Join(s.dm.PDFDir, name)
 	student.HasPDF = true
 	s.advance(c, id)
 	s.dm.Touch()
 	c.JSON(200, gin.H{"status": "success"})
-}
-
-func (s *gradingSession) extractMoodleID() string {
-	files, _ := os.ReadDir(s.dm.PDFDir)
-	for _, f := range files {
-		if !strings.HasSuffix(f.Name(), ".pdf") {
-			continue
-		}
-		parts := strings.Split(f.Name(), "_")
-		if len(parts) > 2 {
-			if _, err := strconv.Atoi(parts[1]); err == nil {
-				return parts[1]
-			}
-		}
-	}
-	return defaultMoodleID
-}
-
-func (s *gradingSession) buildPDFFileName(student *models.Student, moodleID string) string {
-	return fmt.Sprintf(pdfFileNameFormat, student.Name, student.Surname, moodleID, student.ID)
 }
 
 func (s *gradingSession) handleGetPDF(c *gin.Context) {

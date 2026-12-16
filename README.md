@@ -188,9 +188,17 @@ Question,Max Grade
 سوال ۳,50
 ```
 
+### PDF limits
+
+Use PDF files of at most 32 MiB each. Each archive may contain up to 2,000
+entries. The request and expanded PDF batch are each capped at 256 MiB.
+Grader checks the PDF header and trailer and refuses filename collisions.
+A failed batch removes its own newly written files. Check the folder if
+cleanup is interrupted. Keep originals backed up separately.
+
 ### PDFs
 Two ways to import:
-- **Bulk zip upload** (recommended): upload the Moodle zip; each PDF is renamed after its parent folder.
+- **Bulk zip upload** (recommended): upload the Moodle zip; the parent folder and filename are retained in each imported name.
 - **Multiple PDFs**: drop several PDFs at once.
 
 Use an exact student ID such as `0003.pdf` or a unique full name. The matcher normalizes Persian and Arabic letter variants, case and spacing. It leaves ambiguous names, conflicting identifiers and multiple candidates unassigned for review. Moodle participant numbers are separate from student IDs.

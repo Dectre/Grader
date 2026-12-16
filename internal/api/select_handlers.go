@@ -176,34 +176,40 @@ func (s *Server) handleUploadPDFs(c *gin.Context) {
 		return
 	}
 	pdfDir := filepath.Join(item.Path(), "PDFs")
-	form, _ := c.MultipartForm()
-	if form == nil {
-		c.JSON(400, gin.H{"error": "No files"})
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<20)
+	form, err := c.MultipartForm()
+	if err != nil || len(form.File["files"]) == 0 {
+		c.JSON(400, gin.H{"error": "Choose a PDF or ZIP batch up to 256 MiB"})
 		return
 	}
-	added := 0
+	batch := manager.NewPDFBatch(pdfDir)
 	for _, fh := range form.File["files"] {
-		lower := strings.ToLower(fh.Filename)
-		if strings.HasSuffix(lower, ".zip") {
-			tmp := filepath.Join(os.TempDir(), fh.Filename)
-			if err := c.SaveUploadedFile(fh, tmp); err != nil {
-				continue
+		src, err := fh.Open()
+		if err == nil {
+			if strings.EqualFold(filepath.Ext(fh.Filename), ".zip") {
+				err = batch.AddZip(src, fh.Size)
+			} else {
+				err = batch.Add(fh.Filename, src)
 			}
-			n, _ := manager.ImportZipToPDFs(tmp, pdfDir)
-			os.Remove(tmp)
-			added += n
-		} else if strings.HasSuffix(lower, ".pdf") {
-			src, err := fh.Open()
-			if err != nil {
-				continue
+			if closeErr := src.Close(); err == nil {
+				err = closeErr
 			}
-			manager.SavePDFToDir(src, pdfDir, fh.Filename)
-			src.Close()
-			added++
+		}
+		if err != nil {
+			if batch.Rollback() != nil {
+				c.JSON(500, gin.H{"error": "Import interrupted. Inspect PDFs before retrying."})
+				return
+			}
+			c.JSON(422, gin.H{"error": "Batch rejected. Check file types, sizes and duplicate names."})
+			return
 		}
 	}
+	if batch.Count() == 0 {
+		c.JSON(422, gin.H{"error": "No PDFs in archive"})
+		return
+	}
 	delete(s.sessions, item.ID)
-	c.JSON(200, gin.H{"status": "success", "added": added})
+	c.JSON(200, gin.H{"status": "success", "added": batch.Count()})
 }
 
 func (s *Server) handleDeleteAssignment(c *gin.Context) {
