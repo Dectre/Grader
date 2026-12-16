@@ -233,6 +233,7 @@
     .document-dialog select { width: 100%; margin: 6px 0 10px; }
     .document-dialog iframe { width: 100%; height: 48vh; border: 1px solid var(--border); margin: 8px 0; }
     .document-dialog .btn-row { flex-wrap: wrap; }
+    .remote-grading .host-only { display: none !important; }
 </style>
 </head>
 <body>
@@ -246,8 +247,8 @@
             </div>
         </div>
         <div style="display:flex;gap:10px;">
-            <button class="btn btn-submit" style="background-color:#238636;" onclick="window.open(api + '/download/grades','_blank')">⬇️ Excel</button>
-            <button class="btn btn-submit" onclick="window.open(api + '/download/pdf_view','_blank')">📄 Print / Save as PDF</button>
+            <button class="btn btn-submit host-only" style="background-color:#238636;" onclick="window.open(api + '/download/grades','_blank')">⬇️ Excel</button>
+            <button class="btn btn-submit host-only" onclick="window.open(api + '/download/pdf_view','_blank')">📄 Print / Save as PDF</button>
             <button class="btn" onclick="togglePDF()">👁️ Hide/Show PDF</button>
             <button class="btn" onclick="openPDFTab()">↗️ Open in New Tab</button>
             <button class="btn" onclick="toggleStats()">📊 Stats</button>
@@ -278,7 +279,7 @@
                     <label style="display: flex; gap: 8px; align-items: center; font-weight: bold; cursor: pointer; margin-top: 5px;">
                         <input type="checkbox" id="cbNotSubmitted" onchange="inputChanged()"> Did Not Submit
                     </label>
-                    <button class="btn" id="btnChoosePdf" onclick="openDocumentPicker()">Choose PDF</button>
+                    <button class="btn host-only" id="btnChoosePdf" onclick="openDocumentPicker()">Choose PDF</button>
                     <button class="btn btn-flag" id="btnFlag" onclick="toggleFlag()">🏳️ Flag for Review</button>
                 </div>
             </div>
@@ -316,7 +317,7 @@
             <embed id="pdfViewer" class="pdf-frame" type="application/pdf" style="display: none;">
             <div id="noPdfOverlay" style="display: none; width: 100%; height: 100%; background-color: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; flex-direction: column; align-items: center; justify-content: center; gap: 15px; color: var(--text-main);">
                 <h2 id="noPdfText">No file uploaded for this student.</h2>
-                <button id="btnUploadPdf" class="btn btn-submit" style="font-size: 15px; padding: 10px 20px; height: auto;" onclick="document.getElementById('pdfUploadInput').click()">Browse & Upload PDF</button>
+                <button id="btnUploadPdf" class="btn btn-submit host-only" style="font-size: 15px; padding: 10px 20px; height: auto;" onclick="document.getElementById('pdfUploadInput').click()">Browse & Upload PDF</button>
             </div>
             <input type="file" id="pdfUploadInput" accept="application/pdf" style="display: none;" onchange="uploadPDF(event)">
         </div>
@@ -362,6 +363,7 @@
         </div>
     </dialog>
     <script>
+        if (location.protocol === 'https:') document.documentElement.classList.add('remote-grading');
         const assignment = new URLSearchParams(location.search).get('assignment');
         const api = '/api/v1/assignments/' + encodeURIComponent(assignment);
         const state = {

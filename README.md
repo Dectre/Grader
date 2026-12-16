@@ -138,7 +138,30 @@ directory. To reuse an older installation, pass `-data-dir "D:\Grading"` with
 the parent folder of Assignments. No folders are moved automatically. Only
 one process may open a data directory. The OS releases the lock on exit.
 Use `-port 0 -no-browser` for a free local port without browser launch.
-Network access is disabled until authenticated device pairing is available.
+Grader listens on loopback by default.
+
+### Optional LAN access
+
+Launch with a private interface address and a trusted TLS certificate whose
+subject alternative name matches that address. For a certificate issued to
+a DNS name, specify that name using `-lan-host` and ensure it resolves to the
+private IP from the tablet. Keep the key outside the data folder and Git.
+
+```powershell
+.\Grader.exe -lan-address 192.168.1.25:8443 -lan-cert C:\certs\grader.pem -lan-key C:\certs\grader-key.pem
+```
+
+Open **Devices** on the host. Generate a code, enter it on the tablet at the
+displayed HTTPS address, refresh the host page, and approve the named device.
+A code expires after five minutes, one successful request, or eight attempts.
+Revoke individual devices or turn off LAN from the same page. Quitting Grader
+expires every session. A running session expires after twelve hours. Local
+grading runs on its loopback address while LAN is off.
+
+Paired devices can view PDFs and grade or flag students. Assignment setup,
+imports, document linking, reports, and pairing management are host-only.
+Use a certificate trusted by your browser/device. Grader does not install
+certificates or change firewall settings.
 
 ### For Developers
 
