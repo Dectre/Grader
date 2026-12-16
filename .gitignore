@@ -46,6 +46,7 @@ PDFs/
 
 # Error logs
 error_log.txt
+.grader.lock
 *.log
 
 # Private inputs, reports, annotations and local state

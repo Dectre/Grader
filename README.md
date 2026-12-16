@@ -128,10 +128,17 @@ You don't create this structure manually — the app **prompts** you to create a
 ### For End Users
 1. Download the latest release from [Releases](https://github.com/Dectre/Grader/releases).
 2. Place `Grader.exe` (or `grader` on macOS/Linux) in any folder.
-3. Double-click it. Your default browser opens at **http://localhost:8080**.
+3. Double-click it. The browser opens the verified loopback address printed in the console.
 4. The web UI appears. Click **Create** to make your first assignment, or pick an existing one.
 5. Use the ⚙️ button to upload your `students.csv`, `rubric.csv`, and PDFs.
 6. Select the assignment → start grading.
+
+The data directory defaults to the executable folder regardless of the launch
+directory. To reuse an older installation, pass `-data-dir "D:\Grading"` with
+the parent folder of Assignments. No folders are moved automatically. Only
+one process may open a data directory. The OS releases the lock on exit.
+Use `-port 0 -no-browser` for a free local port without browser launch.
+Network access is disabled until authenticated device pairing is available.
 
 ### For Developers
 
@@ -294,7 +301,7 @@ from a checkout to verify the sample order and Git exclusions.
 
 | Problem | Solution |
 |---|---|
-| **"Port 8080 already in use"** | Another service is using 8080. Stop it, or edit `server.Run(":8080")` in `main.go`. |
+| **"Port 8080 already in use"** | Grader will choose a free port. Use the printed address. |
 | **PDF not matching a student** | Ensure the PDF filename contains both the first and last name. Spaces and underscores are ignored. |
 | **Excel file locked** | Close `grades.xlsx` and click Excel to regenerate it from saved grades. |
 | **Theme or settings lost** | Settings are stored in `localStorage`. Clearing browser data resets them. |

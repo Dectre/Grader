@@ -118,8 +118,8 @@ func (s *gradingSession) advance(c *gin.Context, id string) {
 	c.Header("ETag", s.revisions[id])
 }
 
-func (s *Server) Run(addr string) error {
-	return s.router.Run(addr)
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.router.ServeHTTP(w, r)
 }
 
 func (s *gradingSession) findStudent(id string) *models.Student {
