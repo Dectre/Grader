@@ -1,0 +1,32 @@
+name: Build release packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: go mod verify
+      - run: go test -count=1 ./...
+      - run: python scripts/package_release.py "$RUNNER_TEMP/grader-release"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Grader-desktop-packages
+          path: ${{ runner.temp }}/grader-release/
+          if-no-files-found: error
+          compression-level: 0

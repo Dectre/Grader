@@ -140,6 +140,8 @@ one process may open a data directory. The OS releases the lock on exit.
 Use `-port 0 -no-browser` for a free local port without browser launch.
 Grader listens on loopback by default.
 
+See [desktop build and package instructions](docs/RELEASE.md) for the manual build and checksums. The embedded Inter and Vazirmatn fonts ship with their [SIL Open Font Licenses](licenses/fonts/).
+
 ### Optional LAN access
 
 Launch with a private interface address and a trusted TLS certificate whose
