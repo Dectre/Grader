@@ -1,7 +1,8 @@
 <!DOCTYPE html>
-<html lang="fa" dir="ltr" data-theme="dark">
+<html lang="en" dir="ltr" data-theme="dark">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Assignment Grading System</title>
     <link rel="icon" href="data:;base64,iVBORw0KGgo=">
     <style>
@@ -10,13 +11,13 @@
 
         :root[data-theme="dark"] {
             --bg-main: #0d1117; --bg-panel: #161b22; --bg-top: #010409;
-            --text-main: #e6edf3; --border: #30363d; --btn-bg: #21262d;
+            --text-main: #e6edf3; --muted: #9da8b5; --border: #30363d; --btn-bg: #21262d;
             --btn-hover: #30363d; --blue: #58a6ff; --red: #ff7b72;
             --green: #3fb950; --yellow: #dbab09; --input-bg: #0d1117;
         }
         :root[data-theme="light"] {
             --bg-main: #f6f8fa; --bg-panel: #ffffff; --bg-top: #eaeef2;
-            --text-main: #1f2328; --border: #d0d7de; --btn-bg: #f6f8fa;
+            --text-main: #1f2328; --muted: #526170; --border: #d0d7de; --btn-bg: #f6f8fa;
             --btn-hover: #eaeef2; --blue: #0969da; --red: #d73a49;
             --green: #28a745; --yellow: #b08800; --input-bg: #ffffff;
         }
@@ -97,54 +98,98 @@
         .main-container { display: flex; flex: 1; overflow: hidden; }
 
         .sidebar {
-            width: 330px; min-width: 330px; background-color: var(--bg-main);
-            border-right: 2px solid var(--border); display: flex; flex-direction: column;
-            padding: 10px; padding-bottom: calc(10px + env(safe-area-inset-bottom));
-            gap: 10px; height: 100%; overflow: hidden;
+            background: var(--bg-main); border-inline-end: 1px solid var(--border);
+            width: min(var(--sidebar-width, 370px), 46vw); min-width: 0;
+            flex: 0 0 auto; display: flex; flex-direction: column; min-height: 0;
         }
         .sidebar.hidden { display: none; }
-
+        .sidebar-scroll {
+            min-height: 0; flex: 1; overflow-y: auto; overflow-x: hidden;
+            display: flex; flex-direction: column; gap: 12px; padding: 14px;
+            scrollbar-gutter: stable;
+        }
+        .sidebar-scroll > * { flex-shrink: 0; }
         .student-select {
-            width: 100%; background-color: var(--bg-panel); border: 1px solid var(--border);
-            color: var(--text-main); padding: 10px; border-radius: 6px;
-            font-family: inherit; direction: rtl; flex-shrink: 0;
+            width: 100%; min-width: 0; padding: 7px 9px;
+            color: var(--text-main); background: var(--bg-panel); border: 1px solid var(--border);
+            border-radius: 6px; font: inherit; font-size: 13px;
         }
-        .info-box { background-color: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 5px; flex-shrink: 0; }
-        .info-box .name { direction: rtl; text-align: right; font-weight: bold; font-size: 15px; }
-        .status-row { display: flex; justify-content: space-between; font-weight: bold; font-size: 14px; }
-
+        .student-card, .queue-panel {
+            padding: 10px; background: var(--bg-panel); border: 1px solid var(--border);
+            border-radius: 8px; min-width: 0;
+        }
+        .student-card { display: grid; gap: 8px; }
+        .student-heading, .status-row, .form-heading, .pdf-tools, .queue-panel summary, .queue-controls {
+            display: flex; justify-content: space-between; align-items: center; gap: 8px;
+        }
+        .student-heading, .status-row, .form-heading, .queue-panel { font-size: 13px; }
+        .muted, #queueMessage:empty { color: var(--muted); }
+        .status-row { flex-wrap: wrap; }
+        .student-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
+        .student-actions label { display: flex; align-items: center; gap: 5px; font-size: 12px; }
+        .queue-panel summary { cursor: pointer; list-style: none; }
+        .queue-panel summary::after { content: '▾'; }
+        .queue-panel[open] summary::after { transform: rotate(180deg); }
+        .queue-panel summary > span:first-child { flex: 1; font-weight: 700; }
+        .queue-controls { margin-top: 8px; }
+        .queue-controls .btn { flex: 0 0 auto; }
+        #queueMessage:not(:empty) { font-size: 12px; }
+        #queueMessage:empty, #saveMessage:empty { display: none; }
+        .form-heading { min-height: 28px; margin-bottom: 5px; }
+        .form-heading .btn { white-space: nowrap; }
         .form-area {
-            background-color: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px;
-            padding: 10px; display: flex; flex-direction: column; gap: 10px;
-            flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+            padding: 0 10px; background: var(--bg-panel); border: 1px solid var(--border);
+            border-radius: 8px;
         }
-        .q-row { display: flex; justify-content: space-between; align-items: center; direction: rtl; }
+        .q-row {
+            display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+            gap: 10px; min-height: 48px; padding: 7px 0; font-size: 13px;
+        }
+        .q-row + .q-row { border-top: 1px solid var(--border); }
+        .q-row label { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
+        .q-row label > small { color: var(--muted); }
+        .q-controls { display: flex; align-items: center; gap: 5px; }
         .q-input {
-            width: 80px; background-color: var(--input-bg); border: 1px solid var(--border);
-            color: var(--text-main); padding: 6px; border-radius: 4px; text-align: center;
+            width: 61px; min-height: 31px; border: 1px solid var(--border);
+            border-radius: 4px; background: var(--input-bg); color: var(--text-main);
+            padding: 4px; text-align: center; font: inherit;
         }
-        .q-input:focus, textarea:focus { border-color: var(--blue); outline: none; }
-
+        .q-input:disabled { opacity: .56; }
         .max-btn {
             background: var(--btn-bg); color: var(--green); border: 1px solid var(--border);
-            border-radius: 4px; padding: 4px 8px; cursor: pointer;
-            font-size: 11px; font-weight: bold; font-family: inherit;
+            border-radius: 4px; padding: 4px 6px; cursor: pointer;
+            font-size: 11px; font-weight: 700; font-family: inherit;
         }
-        .max-btn:hover { background: var(--btn-hover); }
-
-        .desc-box { display: flex; flex-direction: column; gap: 5px; height: 120px; flex-shrink: 0; }
+        .desc-box { display: grid; gap: 6px; }
         textarea {
-            width: 100%; height: 100%; background-color: var(--input-bg); border: 1px solid var(--border);
-            color: var(--text-main); padding: 8px; border-radius: 6px; font-family: inherit;
-            resize: none; direction: rtl;
+            width: 100%; min-height: 70px; max-height: 220px; background: var(--input-bg);
+            border: 1px solid var(--border); color: var(--text-main); padding: 8px;
+            border-radius: 6px; font: inherit; font-size: 13px; resize: vertical;
         }
-
-        .btn-row { display: flex; gap: 10px; flex-shrink: 0; }
-        .btn-row .btn { flex: 1; justify-content: center; height: 40px; }
-
-        .pdf-area { flex: 1; background-color: var(--bg-main); padding: 10px; overflow: hidden; display: flex; }
+        .btn-row { display: flex; gap: 8px; flex-shrink: 0; }
+        .btn-row .btn { flex: 1; justify-content: center; min-height: 34px; }
+        .grading-footer {
+            display: grid; gap: 6px; flex-shrink: 0; padding: 9px 14px;
+            padding-bottom: max(9px, env(safe-area-inset-bottom));
+            border-top: 1px solid var(--border); background: var(--bg-main);
+        }
+        #saveMessage { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+        .pdf-area { flex: 1; min-width: 0; min-height: 0; overflow: hidden; display: grid;
+            grid-template-rows: auto minmax(0, 1fr); gap: 8px; padding: 10px; }
         .pdf-area.hidden { display: none; }
-        .pdf-frame { width: 100%; height: 100%; border: 1px solid var(--border); border-radius: 8px; background-color: var(--bg-panel); }
+        .pdf-tools { padding: 0 2px; min-height: 30px; font-size: 13px; }
+        .pdf-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+        .pdf-content { min-height: 0; }
+        .pdf-frame, .pdf-empty {
+            width: 100%; height: 100%; border: 1px solid var(--border);
+            border-radius: 8px; background: var(--bg-panel);
+        }
+        .pdf-empty { display: flex; flex-direction: column; align-items: center;
+            justify-content: center; gap: 10px; padding: 18px; text-align: center; }
+        .pdf-empty h2 { font-size: 18px; }
+        .pdf-empty p { max-width: 30em; color: var(--muted); font-size: 13px; }
+        [hidden] { display: none !important; }
+        :focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
 
         .stats-sidebar {
             width: 300px; min-width: 300px; background-color: var(--bg-panel);
@@ -157,69 +202,26 @@
 
         .lock-btn { background: none; border: none; color: var(--text-main); cursor: pointer; font-size: 16px; }
 
-        .fg-badge {
-            display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
-            padding: 3px 11px; border-radius: 999px; font-size: 12px; font-weight: 700;
-            letter-spacing: .2px; margin-top: 2px; user-select: none; white-space: nowrap;
-            transition: transform .15s ease, background .2s ease, color .2s ease, box-shadow .25s ease;
+        .btn-flag.flagged { border-color: var(--yellow); color: var(--yellow); }
+        .btn-compact { padding: 5px 8px; font-size: 12px; }
+        .top-actions, .top-start { display: flex; gap: 6px; align-items: center; }
+        .top-actions { flex-wrap: wrap; justify-content: flex-end; }
+        .app-title { font-weight: 700; margin-inline-end: 5px; }
+        .search-container { position: absolute; z-index: 210; inset: 49px auto auto 12px; margin: 0; }
+        .search-input { max-width: calc(100vw - 24px); }
+        .search-item { text-align: start; direction: inherit; }
+
+        @media (max-width: 740px) {
+            .top-bar { height: auto; min-height: 46px; gap: 4px; padding: 4px 8px; }
+            .app-title { display: none; }
+            .main-container { flex-direction: column; position: relative; }
+            .sidebar { width: 100%; flex: 1; border-inline-end: 0; }
+            .side-handle { display: none; }
+            .pdf-area { order: -1; flex: 0 0 min(41vh, 360px); padding: 6px 8px; }
+            .stats-sidebar.active { position: absolute; inset: 0 0 0 auto; z-index: 4; width: min(300px, 85vw); min-width: 0; }
+            .sidebar-scroll { padding: 8px 10px; gap: 8px; }
+            .grading-footer { padding-inline: 8px; }
         }
-        .fg-badge:hover { transform: translateY(-1px); }
-        .fg-badge.complete { background: rgba(63,185,80,.15); color: var(--green); box-shadow: inset 0 0 0 1px rgba(63,185,80,.45); }
-        .fg-badge.incomplete { background: rgba(219,171,9,.15); color: var(--yellow); box-shadow: inset 0 0 0 1px rgba(219,171,9,.5); animation: fgPulse 1.9s ease-in-out infinite; }
-        .fg-badge.nosub { background: rgba(139,148,158,.12); color: #8b949e; box-shadow: inset 0 0 0 1px rgba(139,148,158,.35); }
-        @keyframes fgPulse { 0%,100% { box-shadow: inset 0 0 0 1px rgba(219,171,9,.5); } 50% { box-shadow: inset 0 0 0 3px rgba(219,171,9,.15); } }
-
-        .btn-flag { justify-content: center; height: 32px; margin-top: 5px; font-size: 12px; transition: 0.2s; }
-        .btn-flag.flagged { background-color: rgba(255,123,114,.18); color: var(--red); border-color: var(--red); }
-        .btn-flag.flagged:hover { background-color: rgba(255,123,114,.30); }
-
-        * { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
-        body {
-            background:
-                radial-gradient(1000px 500px at 85% -10%, rgba(88,166,255,.07), transparent 60%),
-                radial-gradient(800px 400px at -10% 110%, rgba(63,185,80,.05), transparent 60%),
-                var(--bg-main);
-        }
-        ::-webkit-scrollbar { width: 8px; height: 8px; }
-        ::-webkit-scrollbar-track { background: transparent; }
-        ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
-        ::-webkit-scrollbar-thumb:hover { background: var(--btn-hover); }
-
-        .btn { box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: .15s ease; }
-        .btn:hover { transform: translateY(-1px); box-shadow: 0 4px 10px rgba(0,0,0,.3); }
-        .btn:active { transform: translateY(0) scale(.98); }
-        .btn-submit { background: linear-gradient(180deg, #4c9aff, #1f6feb); }
-        .btn-submit:hover { background: linear-gradient(180deg, #5aa5ff, #2f7bf0); }
-
-        .info-box, .form-area, .stat-card { box-shadow: 0 2px 10px rgba(0,0,0,.18); }
-        .info-box, .form-area { background: linear-gradient(180deg, var(--bg-panel), rgba(0,0,0,.05)); }
-
-        .q-input, textarea, .student-select, .search-input { transition: border-color .15s, box-shadow .15s; }
-        .q-input:focus, textarea:focus, .search-input:focus { box-shadow: 0 0 0 3px rgba(88,166,255,.25); }
-
-        .max-btn:hover { box-shadow: 0 0 0 3px rgba(63,185,80,.2); }
-        .side-handle, .expand-fab { box-shadow: 0 2px 8px rgba(0,0,0,.3); }
-
-        .sidebar { min-width: 0; }
-        .side-handle { cursor: col-resize; touch-action: none; }
-
-        .panel-head {
-            display: flex; justify-content: space-between; align-items: center;
-            cursor: pointer; font-weight: bold; font-size: 13px; padding: 2px 0; user-select: none;
-        }
-        .panel-head .chev { transition: transform .2s; }
-        .panel.collapsed .chev { transform: rotate(-90deg); }
-        .panel.collapsed .panel-body { display: none; }
-        .panel.collapsed { flex: 0 0 auto !important; }
-        .panel .form-area { flex: 1; }
-
-        .info-mini {
-            display: none; font-size: 11px; font-weight: normal;
-            color: var(--text-main); overflow: hidden;
-            text-overflow: ellipsis; white-space: nowrap;
-        }
-        #panelInfo.collapsed .panel-title { display: none; }
-        #panelInfo.collapsed .info-mini { display: inline; }
 
         .help-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; align-items: center; justify-content: center; z-index: 300; }
         .help-overlay.open { display: flex; }
@@ -242,111 +244,121 @@
 </head>
 <body>
 
-    <div class="top-bar" id="topBar">
-        <div style="display:flex;gap:10px;align-items:center;">
-            <button class="btn btn-icon" onclick="toggleSearch()">🔍</button>
+    <header class="top-bar" id="topBar">
+        <div class="top-start">
+            <span class="app-title">Grader</span>
+            <button type="button" class="btn btn-icon" onclick="toggleSearch()" aria-label="Search students">🔍</button>
             <div class="search-container" id="searchContainer">
-                <input type="text" class="search-input" id="searchInput" placeholder="Search Name or ID..." onkeyup="handleSearch()">
+                <input type="search" class="search-input" id="searchInput" aria-label="Search by name or ID" placeholder="Search by name or ID" oninput="handleSearch()">
                 <div class="search-results" id="searchResults"></div>
             </div>
         </div>
-        <div style="display:flex;gap:10px;">
-            <button class="btn btn-submit host-only" style="background-color:#238636;" onclick="window.open(api + '/download/grades','_blank')">⬇️ Excel</button>
-            <button class="btn btn-submit host-only" onclick="window.open(api + '/download/pdf_view','_blank')">📄 Print / Save as PDF</button>
-            <button class="btn" onclick="togglePDF()">👁️ Hide/Show PDF</button>
-            <button class="btn" onclick="openPDFTab()">↗️ Open in New Tab</button>
-            <button class="btn" onclick="toggleStats()">📊 Stats</button>
-            <button class="btn" onclick="switchAssignment()">🔁 Switch</button>
-            <button class="btn btn-icon" onclick="toggleTheme()" id="btnTheme">☀️</button>
-            <button class="btn btn-icon" onclick="collapseTopBar()" title="Collapse top bar">▲</button>
+        <div class="top-actions">
+            <button type="button" class="btn host-only" onclick="window.open(api + '/download/grades','_blank')">Excel</button>
+            <button type="button" class="btn host-only" onclick="window.open(api + '/download/pdf_view','_blank')" aria-label="Print / Save as PDF">Print</button>
+            <button type="button" class="btn" onclick="togglePDF()" aria-label="Show or hide PDF">PDF</button>
+            <button type="button" class="btn" onclick="toggleStats()">Stats</button>
+            <button type="button" class="btn" onclick="switchAssignment()" aria-label="Switch assignment">Switch</button>
+            <button type="button" class="btn btn-icon" onclick="toggleTheme()" id="btnTheme" aria-label="Toggle theme">☀️</button>
+            <button type="button" class="btn btn-icon" onclick="collapseTopBar()" aria-label="Collapse toolbar">▴</button>
         </div>
-    </div>
+    </header>
 
-    <button class="expand-fab" id="expandFab" onclick="expandTopBar()" title="Show top bar">▼</button>
-    <button class="side-handle" id="sideHandle">◀</button>
+    <button class="expand-fab" id="expandFab" onclick="expandTopBar()" aria-label="Show toolbar">▾</button>
+    <button class="side-handle" id="sideHandle" aria-label="Resize or toggle grading sidebar">◀</button>
 
     <div class="main-container">
-        <div class="sidebar" id="sidebar">
-            <div class="panel">
-                <label for="reviewFilter">Review queue</label>
-                <select id="reviewFilter" class="student-select" onchange="setReviewFilter(this.value)">
-                    <option value="all">All students</option>
-                    <option value="partial">Partial</option>
-                    <option value="pending">Pending</option>
-                    <option value="flagged">Flagged</option>
-                    <option value="no-pdf">No PDF</option>
-                    <option value="absent">Did not submit</option>
-                </select>
-                <div id="reviewProgress"></div>
-                <div id="queueMessage" role="status"></div>
-                <button class="btn" type="button" onclick="resumeGrading()">Resume unfinished</button>
-            </div>
-            <select class="student-select" id="studentSelect" onchange="loadStudent(this.value)"></select>
-
-            <div class="info-box panel" id="panelInfo">
-                <div class="panel-head" onclick="togglePanel('panelInfo')"><span class="panel-title">ℹ️ Student Info</span><span class="info-mini" id="infoMini"></span><span class="chev">▾</span></div>
-                <div class="panel-body">
-                    <div style="color: #8b949e; font-size: 13px;" id="lblCount">Student 0/0</div>
-                    <div class="name" id="lblName">-</div>
-                    <div class="text-blue" style="font-size: 14px;" id="lblId">ID: -</div>
-                    <div class="status-row">
-                        <span id="lblStatus" class="text-red">Status: Not Submitted Yet</span>
-                        <span class="text-blue" id="lblTotal">Total: 0.00</span>
+        <aside class="sidebar" id="sidebar" aria-label="Grading">
+            <div class="sidebar-scroll">
+                <section class="student-card" aria-label="Student">
+                    <div class="student-heading">
+                        <label for="studentSelect"><strong>Student</strong></label>
+                        <span id="lblCount" class="muted"></span>
                     </div>
-                    <div id="fgBadge" class="fg-badge nosub">— Not Submitted</div>
-                    <label style="display: flex; gap: 8px; align-items: center; font-weight: bold; cursor: pointer; margin-top: 5px;">
-                        <input type="checkbox" id="cbNotSubmitted" onchange="inputChanged()"> Did Not Submit
-                    </label>
-                    <button class="btn host-only" id="btnGradeHistory" type="button" onclick="openGradeHistory()" hidden>Grade history</button>
-                    <button class="btn host-only" id="btnChoosePdf" onclick="openDocumentPicker()">Choose PDF</button>
-                    <button class="btn btn-flag" id="btnFlag" onclick="toggleFlag()">🏳️ Flag for Review</button>
+                    <select class="student-select" id="studentSelect" onchange="loadStudent(this.value)"></select>
+                    <div class="status-row">
+                        <span id="lblId" class="muted"></span>
+                        <span id="lblStatus" class="muted"></span>
+                        <strong id="lblTotal">Total: 0.00</strong>
+                    </div>
+                    <div class="student-actions">
+                        <label><input type="checkbox" id="cbNotSubmitted" onchange="inputChanged()"> Did not submit</label>
+                        <button type="button" class="btn btn-compact btn-flag" id="btnFlag" onclick="toggleFlag()" aria-pressed="false">Flag</button>
+                        <button type="button" class="btn btn-compact host-only" id="btnGradeHistory" onclick="openGradeHistory()" hidden>Grade history</button>
+                    </div>
+                </section>
+
+                <details class="queue-panel" id="reviewQueuePanel">
+                    <summary><span>Review queue</span><span id="reviewProgress" class="muted"></span></summary>
+                    <div class="queue-controls">
+                        <select id="reviewFilter" class="student-select" aria-label="Filter review queue" onchange="setReviewFilter(this.value)">
+                            <option value="all">All students</option>
+                            <option value="partial">Partial</option>
+                            <option value="pending">Pending</option>
+                            <option value="flagged">Flagged</option>
+                            <option value="no-pdf">No PDF</option>
+                            <option value="absent">Did not submit</option>
+                        </select>
+                        <button class="btn btn-compact" type="button" onclick="resumeGrading()">Resume unfinished</button>
+                    </div>
+                </details>
+
+                <section id="panelForm" aria-labelledby="questionsTitle">
+                    <div class="form-heading">
+                        <h2 id="questionsTitle" style="font-size:inherit">Questions</h2>
+                        <button type="button" class="btn btn-compact" id="btnLockAll" onclick="toggleLockAll()">Lock all</button>
+                    </div>
+                    <div class="form-area" id="formArea"></div>
+                </section>
+
+                <section class="desc-box" id="panelDesc">
+                    <div class="form-heading">
+                        <label for="txtComments"><strong>Notes</strong></label>
+                        <button type="button" class="lock-btn" id="btnLockDesc" onclick="toggleDescLock()" aria-label="Toggle note lock">🔓</button>
+                    </div>
+                    <textarea id="txtComments" dir="auto" oninput="inputChanged()" placeholder="Add a note"></textarea>
+                </section>
+
+                <div id="draftRecovery" class="queue-panel" hidden>
+                    <details><summary>Compare recovered draft with saved grades</summary><pre id="draftComparison"></pre></details>
+                    <div class="btn-row">
+                        <button class="btn" onclick="resolveDraft(true)">Restore draft</button>
+                        <button class="btn" onclick="resolveDraft(false)">Discard draft</button>
+                    </div>
                 </div>
             </div>
-
-            <button class="btn text-yellow" style="justify-content: center; height: 35px; flex-shrink: 0;" id="btnLockAll" onclick="toggleLockAll()">🔒 Lock All</button>
-
-            <div class="panel" id="panelForm" style="flex:1;min-height:0;display:flex;flex-direction:column;">
-                <div class="panel-head" onclick="togglePanel('panelForm')"><span>❓ Questions</span><span class="chev">▾</span></div>
-                <div class="form-area panel-body" id="formArea"></div>
-            </div>
-
-            <div class="desc-box panel" id="panelDesc">
-                <div class="panel-head" onclick="togglePanel('panelDesc')">
-                    <span>📝 Description:</span>
-                    <span style="display:flex;gap:6px;align-items:center;">
-                        <button class="lock-btn" id="btnLockDesc" onclick="event.stopPropagation(); toggleDescLock()">🔓</button>
-                        <span class="chev">▾</span>
-                    </span>
-                </div>
-                <textarea class="panel-body" id="txtComments" oninput="inputChanged()"></textarea>
-            </div>
-
-            <div id="draftRecovery" hidden>
-                <details><summary>Compare recovered draft with saved grades</summary><pre id="draftComparison"></pre></details>
-                <div class="btn-row">
-                    <button class="btn" onclick="resolveDraft(true)">Restore draft</button>
-                    <button class="btn" onclick="resolveDraft(false)">Discard draft</button>
-                </div>
-            </div>
-            <div class="btn-row" style="margin-top: auto;">
-                <button class="btn btn-clear" onclick="clearInputs()">Clear</button>
+            <footer class="grading-footer">
+                <div id="queueMessage" role="status"></div>
                 <div id="saveMessage" role="status" aria-live="polite"></div>
-                <button class="btn btn-submit" id="btnSubmit" onclick="submitGrade()">Submit</button>
-            </div>
-            <div class="btn-row">
-                <button class="btn" onclick="goPrev()">Previous</button>
-                <button class="btn" onclick="goNext()">Next</button>
-            </div>
-        </div>
+                <div class="btn-row">
+                    <button class="btn btn-clear" onclick="clearInputs()">Clear</button>
+                    <button class="btn btn-submit" id="btnSubmit" onclick="submitGrade()">Submit</button>
+                </div>
+                <div class="btn-row">
+                    <button class="btn" onclick="goPrev()">Previous</button>
+                    <button class="btn" onclick="goNext()">Next</button>
+                </div>
+            </footer>
+        </aside>
 
-        <div class="pdf-area" id="pdfArea">
-            <iframe id="pdfViewer" class="pdf-frame" title="Student PDF" style="display: none;"></iframe>
-            <div id="noPdfOverlay" style="display: none; width: 100%; height: 100%; background-color: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; flex-direction: column; align-items: center; justify-content: center; gap: 15px; color: var(--text-main);">
-                <h2 id="noPdfText">No file uploaded for this student.</h2>
-                <button id="btnUploadPdf" class="btn btn-submit host-only" style="font-size: 15px; padding: 10px 20px; height: auto;" onclick="document.getElementById('pdfUploadInput').click()">Browse & Upload PDF</button>
+        <section class="pdf-area" id="pdfArea" aria-label="Submission">
+            <header class="pdf-tools">
+                <strong>Submission</strong>
+                <div class="pdf-buttons">
+                    <button type="button" class="btn btn-compact host-only" id="btnChoosePdf" onclick="openDocumentPicker()">Choose PDF</button>
+                    <button type="button" class="btn btn-compact" id="btnOpenPdf" onclick="openPDFTab()" disabled>Open in New Tab</button>
+                </div>
+            </header>
+            <div class="pdf-content">
+                <iframe id="pdfViewer" class="pdf-frame" title="Student PDF" style="display: none;"></iframe>
+                <div class="pdf-empty" id="noPdfOverlay" style="display: none;">
+                    <h2 id="noPdfText">No PDF linked</h2>
+                    <p id="noPdfHint">Use Choose PDF to review previously imported files, or upload a PDF.</p>
+                    <button type="button" id="btnUploadPdf" class="btn btn-submit host-only" onclick="document.getElementById('pdfUploadInput').click()">Upload PDF</button>
+                </div>
+                <input type="file" id="pdfUploadInput" accept="application/pdf" hidden onchange="uploadPDF(event)">
             </div>
-            <input type="file" id="pdfUploadInput" accept="application/pdf" style="display: none;" onchange="uploadPDF(event)">
-        </div>
+        </section>
 
         <div class="stats-sidebar" id="statsSidebar">
             <h3 style="margin-bottom: 10px;">📈 Live Statistics</h3>
@@ -416,7 +428,7 @@
             isDescLocked: false,
         };
 
-        let sidebarWidth = parseInt(localStorage.getItem('grader-sidebar-w')) || 330;
+        let sidebarWidth = parseInt(localStorage.getItem('grader-sidebar-w')) || 370;
         const SIDEBAR_MIN = 260;
         const SIDEBAR_MAX = 520;
 
@@ -478,42 +490,16 @@
         function updateSideHandle() {
             const hidden = el('sidebar').classList.contains('hidden');
             const h = el('sideHandle');
-            h.style.left = hidden ? '0px' : sidebarWidth + 'px';
+            h.style.left = hidden ? '0px' : el('sidebar').getBoundingClientRect().right + 'px';
             h.innerText = hidden ? '▶' : '◀';
         }
 
-        function updateFgBadge() {
-            const badge = el('fgBadge');
-            if (!badge) return;
-            if (isChecked('cbNotSubmitted')) {
-                badge.className = 'fg-badge nosub';
-                badge.textContent = '— Marked Absent';
-                return;
-            }
-            const allFilled = state.appData.questions.length > 0 &&
-                state.appData.questions.every(q => {
-                    const input = el(`q_${q}`);
-                    return input && gradeIsFilled(input.value.trim());
-                });
-            if (allFilled) {
-                badge.className = 'fg-badge complete';
-                badge.textContent = '✓ Fully Graded';
-            } else {
-                badge.className = 'fg-badge incomplete';
-                badge.textContent = '◐ Incomplete';
-            }
-        }
-
         function updateFlagButton() {
-            const btn = el('btnFlag');
-            if (!btn) return;
-            if (currentStudent().flagged) {
-                btn.classList.add('flagged');
-                btn.innerText = '🚩 Flagged for Review';
-            } else {
-                btn.classList.remove('flagged');
-                btn.innerText = '🏳️ Flag for Review';
-            }
+            const button = el('btnFlag');
+            const flagged = !!currentStudent().flagged;
+            button.classList.toggle('flagged', flagged);
+            button.setAttribute('aria-pressed', String(flagged));
+            button.textContent = flagged ? 'Flagged' : 'Flag';
         }
 
         async function toggleFlag() {
@@ -561,31 +547,30 @@
                 const row = document.createElement('div');
                 row.className = 'q-row';
                 const label = document.createElement('label');
-                label.textContent = `${q} (out of ${maxG}):`;
+                const name = document.createElement('bdi');
+                name.textContent = q;
+                const limit = document.createElement('small');
+                limit.textContent = `Out of ${maxG}`;
+                label.append(name, limit);
                 label.htmlFor = 'q_' + q;
                 const controls = document.createElement('div');
-                controls.style.cssText = 'display:flex;align-items:center;gap:5px';
+                controls.className = 'q-controls';
                 const max = document.createElement('button');
                 max.className = 'max-btn';
                 max.textContent = 'Max';
+                max.setAttribute('aria-label', 'Give full marks for ' + q);
                 max.onclick = () => setMax(q, maxG);
                 const input = document.createElement('input');
                 Object.assign(input, { id: label.htmlFor, type: 'number', step: 'any', min: 0,
                     max: maxG, className: 'q-input', oninput: inputChanged });
                 const lock = document.createElement('button');
                 Object.assign(lock, { id: 'lock_' + q, className: 'lock-btn', textContent: '🔓' });
+                lock.setAttribute('aria-label', 'Toggle lock for ' + q);
                 lock.onclick = () => toggleLock(q);
                 controls.append(max, input, lock);
                 row.append(label, controls);
                 formArea.append(row);
             });
-        }
-
-        function studentStatusText(s) {
-            if (hasSessionEdit(s.id)) return isStudentFullyGraded(s) ? "✏️ Unsaved ✓" : "✏️ Unsaved";
-            if (s.not_submitted) return "⛔ Absent";
-            if (s.is_submitted) return isStudentFullyGraded(s) ? "✅ Complete" : "🟡 Partial";
-            return "⏳ Not Submitted";
         }
 
         function updateDropdown() {
@@ -597,15 +582,16 @@
                 ? [current, ...queue]
                 : queue;
             visible.forEach(s => {
-                const icon = s.has_pdf ? "📄" : "❌";
-                const flagIcon = s.flagged ? "🚩 " : "";
-                select.add(new Option(`${flagIcon}${icon} | ${studentStatusText(s)} | ${s.name} ${s.surname}`, s.index));
+                const option = new Option(`${s.name} ${s.surname}`, s.index);
+                option.dir = 'auto';
+                select.add(option);
             });
             select.value = state.currentIndex;
+            select.dir = 'auto';
             const totals = state.appData.students;
             const resolved = totals.filter(s => s.fully_graded || s.not_submitted).length;
-            const percent = totals.length ? Math.round(resolved * 100 / totals.length) : 0;
-            setText('reviewProgress', resolved + '/' + totals.length + ' resolved (' + percent + '%). ' + queue.length + ' in queue.');
+            const progress = state.reviewFilter === 'all' ? `${resolved}/${totals.length} resolved` : `${queue.length} in filter`;
+            setText('reviewProgress', progress);
         }
 
         async function fetchStudentData(student) {
@@ -615,11 +601,9 @@
         }
 
         function renderStudentInfo(student) {
-            setText('lblCount', `Student ${state.currentIndex + 1}/${state.appData.students.length}`);
-            setText('lblName', `${student.name} ${student.surname}`);
+            setText('lblCount', `${state.currentIndex + 1} of ${state.appData.students.length}`);
             setText('lblId', `ID: ${student.id}`);
             el('studentSelect').value = state.currentIndex;
-            updateInfoMini();
         }
 
         function applyGradesToForm(student, grades, desc, notSub) {
@@ -715,6 +699,7 @@
             const notSub = isChecked('cbNotSubmitted');
             const pdfViewer = el('pdfViewer');
             const noPdfOverlay = el('noPdfOverlay');
+            el('btnOpenPdf').disabled = !student.has_pdf;
 
             if (student.has_pdf) {
                 const targetSrc = state.pdfURL ? pdfViewerURL(state.pdfURL, student) : 'about:blank';
@@ -725,8 +710,9 @@
                 if (pdfViewer.getAttribute('src') !== 'about:blank') pdfViewer.setAttribute('src', 'about:blank');
                 pdfViewer.style.display = 'none';
                 noPdfOverlay.style.display = 'flex';
-                setText('noPdfText', notSub ? 'Student is marked as Absent.' : 'No file uploaded for this student.');
-                el('btnUploadPdf').style.display = notSub ? 'none' : 'block';
+                setText('noPdfText', notSub ? 'Marked as did not submit' : 'No PDF linked');
+                el('noPdfHint').hidden = notSub || location.protocol === 'https:';
+                el('btnUploadPdf').hidden = notSub;
             }
         }
 
@@ -1070,12 +1056,12 @@
         }
 
         function statusLabelState() {
-            const hasEdit = hasSessionEdit(currentStudent().id);
-            const notSub = isChecked('cbNotSubmitted');
-            if (notSub) return { text: hasEdit ? "Status: Did Not Submit - Unsaved" : "Status: Did Not Submit", cls: hasEdit ? "text-yellow" : "text-red" };
-            if (hasEdit) return { text: "Status: Unsaved Changes", cls: "text-yellow" };
-            if (currentStudent().is_submitted) return { text: "Status: Submitted", cls: "text-green" };
-            return { text: "Status: Not Submitted Yet", cls: "text-red" };
+            if (hasSessionEdit(currentStudent().id)) return { text: 'Unsaved', cls: 'text-yellow' };
+            if (isChecked('cbNotSubmitted')) return { text: 'Did not submit', cls: 'muted' };
+            const student = currentStudent();
+            if (student.fully_graded) return { text: 'Complete', cls: 'text-green' };
+            if (student.is_submitted) return { text: 'Partial', cls: 'text-yellow' };
+            return { text: 'Pending', cls: 'muted' };
         }
 
         function calculateTotalFromForm() {
@@ -1091,7 +1077,6 @@
 
             if (totalCalc === null) totalCalc = calculateTotalFromForm();
             setText('lblTotal', `Total: ${totalCalc.toFixed(2)}`);
-            updateInfoMini();
 
             const btnSubmit = el('btnSubmit');
             if (hasSessionEdit(currentStudent().id)) {
@@ -1101,7 +1086,6 @@
                 btnSubmit.classList.remove('saved');
                 btnSubmit.innerText = "Submit";
             }
-            updateFgBadge();
         }
 
         async function submitGrade(advance = false) {
@@ -1197,7 +1181,7 @@
         function syncLockAll() {
             const store = storeFor(currentStudent().id);
             const allLocked = state.appData.questions.every(q => store[q]) && store.desc;
-            el('btnLockAll').innerText = allLocked ? "🔓 Unlock All" : "🔒 Lock All";
+            el('btnLockAll').innerText = allLocked ? "Unlock all" : "Lock all";
         }
 
         function setMax(q, maxG) {
@@ -1381,12 +1365,11 @@
 
         function applySidebarWidth() {
             const sb = el('sidebar');
-            sb.style.width = sidebarWidth + 'px';
-            sb.style.minWidth = sidebarWidth + 'px';
+            sb.style.setProperty('--sidebar-width', sidebarWidth + 'px');
             updateSideHandle();
         }
 
-        function togglePanel(id) { el(id).classList.toggle('collapsed'); }
+        window.addEventListener('resize', updateSideHandle);
 
         (function initSidebarResize() {
             const h = el('sideHandle');
@@ -1415,13 +1398,6 @@
                 }
             });
         })();
-
-        function updateInfoMini() {
-            const s = currentStudent();
-            if (!s) return;
-            const total = el('lblTotal').innerText.replace('Total: ', '');
-            el('infoMini').innerText = `${s.name} ${s.surname} · ${s.id} · ${total}`;
-        }
 
         function storeFor(id) {
             if (!state.lockStates[id]) {
