@@ -167,28 +167,40 @@ func readRegistry(writeUpgrade bool) (registry, error) {
 
 // A completed backup can outlast an interruption before the registry is replaced.
 func preserveLegacyRegistry(data []byte) error {
-	path := registryPath() + ".legacy"
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return replaceFile(path, func(dst io.Writer) error {
-			_, err := dst.Write(data)
-			return err
-		})
-	}
-	if err != nil {
+	if _, err := matchingRegistryBackup(registryPath()+".bak", data); err != nil {
 		return err
 	}
+	path := registryPath() + ".legacy"
+	exists, err := matchingRegistryBackup(path, data)
+	if err != nil || exists {
+		return err
+	}
+	return replaceFile(path, func(dst io.Writer) error {
+		_, err := dst.Write(data)
+		return err
+	})
+}
+
+func matchingRegistryBackup(path string, data []byte) (bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	conflict := errors.New("registry backup conflicts with current registry: " + filepath.Base(path))
 	if !info.Mode().IsRegular() || info.Size() != int64(len(data)) {
-		return errors.New("legacy registry backup conflicts with current registry")
+		return false, conflict
 	}
 	saved, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !bytes.Equal(saved, data) {
-		return errors.New("legacy registry backup conflicts with current registry")
+		return false, conflict
 	}
-	return nil
+	return true, nil
 }
 
 func newAssignment(name string) Assignment {
