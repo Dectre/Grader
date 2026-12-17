@@ -61,4 +61,7 @@ grades.xlsx
 *.pdf
 *.zip
 google-sheets-sync.json
+google-sheets-user-*.json
+google-oauth-client.json
+.grader-google-login.json
 GRADER-STATE.md

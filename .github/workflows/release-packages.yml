@@ -24,6 +24,9 @@ jobs:
       - run: go mod verify
       - run: go test -count=1 ./...
       - run: python scripts/package_release.py "$RUNNER_TEMP/grader-release"
+        env:
+          GRADER_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.GRADER_GOOGLE_OAUTH_CLIENT_ID }}
+          GRADER_GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GRADER_GOOGLE_OAUTH_CLIENT_SECRET }}
       - uses: actions/upload-artifact@v7
         with:
           name: Grader-desktop-packages

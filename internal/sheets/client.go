@@ -223,7 +223,7 @@ func (c *Client) call(ctx context.Context, method, target string, body, result a
 	if err != nil {
 		var oauthError *oauth2.RetrieveError
 		if errors.As(err, &oauthError) && oauthError.Response != nil && oauthError.Response.StatusCode < 500 {
-			return errors.New("Google could not authenticate the service account. Check the key and project.")
+			return errors.New("Google could not renew access. Sign in again or check the configured credentials.")
 		}
 		return errors.New("Could not reach Google Sheets. Grader will retry.")
 	}
@@ -236,8 +236,10 @@ func (c *Client) call(ctx context.Context, method, target string, body, result a
 			}
 		}
 		return nil
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return errors.New("Google denied access. Enable the Sheets API and share the spreadsheet with the service account as Editor.")
+	case http.StatusUnauthorized:
+		return errors.New("Google rejected the authorization. Sign in again or check the configured credentials.")
+	case http.StatusForbidden:
+		return errors.New("Google denied access. Enable the Sheets API and check that the connected account can edit this spreadsheet.")
 	case http.StatusNotFound:
 		return errors.New("Google could not find the spreadsheet. Check the link and sharing.")
 	case http.StatusTooManyRequests:

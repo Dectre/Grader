@@ -450,6 +450,12 @@
         <p id="sheetStatus" role="status" aria-live="polite"></p>
         <p id="sheetError" role="alert" hidden></p>
         <p id="sheetAccount" hidden></p>
+        <div class="btn-row" id="sheetLoginActions" hidden>
+            <form id="sheetLogin" method="post" target="_blank" rel="noopener noreferrer">
+                <button class="btn" type="submit" id="sheetLoginButton">Sign in with Google</button>
+            </form>
+            <button type="button" class="btn" id="sheetLogout" onclick="changeSheetSync(event, 'logout')" hidden>Sign out</button>
+        </div>
         <p><a id="openCloudSheet" target="_blank" rel="noopener noreferrer" hidden>Open spreadsheet</a></p>
         <form id="sheetConnect" onsubmit="changeSheetSync(event, 'connect')">
             <label for="sheetDestination">Spreadsheet link or ID</label>
@@ -496,7 +502,7 @@
         const currentStudent = () => state.appData.students[state.currentIndex];
         const hasSessionEdit = id => !!state.sessionEdits[id];
 
-        let sheetTimer, sheetChanging = false, sheetDialogSession = 0;
+        let sheetTimer, sheetChanging = false, sheetDialogSession = 0, lastSheetAccount = '';
         el('sheetSettings')?.addEventListener('close', () => {
             clearInterval(sheetTimer);
             sheetDialogSession++;
@@ -512,16 +518,24 @@
                 synced: 'Saved grades are up to date.',
             };
             const last = status.last_sync ? ' Last sync: ' + new Date(status.last_sync).toLocaleString() : '';
-            const message = descriptions[status.state] + (status.message ? ' ' + status.message : '') + last;
+            const signIn = status.signing_in ? 'Finish signing in in the Google tab.' :
+                status.login_problem || (status.can_login && !status.signed_in ? 'Sign in with Google to connect a spreadsheet.' : '');
+            const message = [descriptions[status.state], status.message, signIn, last].filter(Boolean).join(' ');
             if (el('sheetStatus').innerText !== message) setText('sheetStatus', message);
             const share = el('sheetAccount');
             share.hidden = !status.account;
-            share.textContent = status.account ? 'Share this spreadsheet with ' + status.account + ' as Editor.' : '';
+            share.textContent = !status.account ? '' : status.signed_in
+                ? 'Signed in as ' + status.account : 'Share this spreadsheet with ' + status.account + ' as Editor.';
+            el('sheetLoginActions').hidden = !status.can_login && status.available;
+            el('sheetLoginButton').disabled = !status.can_login;
+            el('sheetLoginButton').textContent = status.signing_in ? 'Restart sign-in' : status.signed_in ? 'Switch Google account' : 'Sign in with Google';
+            el('sheetLogout').hidden = !status.signed_in;
             const link = el('openCloudSheet');
             link.hidden = !status.url;
             if (status.url) link.href = status.url;
             else link.removeAttribute('href');
-            if (fill) setVal('sheetDestination', status.url || '');
+            if (fill || lastSheetAccount !== (status.account || '')) setVal('sheetDestination', status.url || '');
+            lastSheetAccount = status.account || '';
             for (const id of ['sheetDestination', 'sheetConfirm', 'sheetAttach']) el(id).disabled = sheetChanging || !status.available;
             el('sheetNow').disabled = sheetChanging || !status.enabled || !status.available;
             el('sheetPause').disabled = sheetChanging || !status.enabled;
@@ -545,6 +559,8 @@
             if (el('sheetSettings').open) return;
             sheetDialogSession++;
             setChecked('sheetConfirm', false);
+            el('sheetLogin').action = api + '/sheets/login';
+            el('sheetLoginActions').hidden = true;
             el('sheetError').hidden = true;
             setText('sheetStatus', 'Loading?');
             for (const id of ['sheetAttach', 'sheetNow', 'sheetPause']) el(id).disabled = true;
@@ -560,7 +576,7 @@
             el('sheetError').hidden = true;
             const session = ++sheetDialogSession;
             try {
-                const response = await fetch(api + '/sheets', {
+                const response = await fetch(api + (action === 'logout' ? '/sheets/logout' : '/sheets'), {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ action, spreadsheet: getVal('sheetDestination'), confirm: isChecked('sheetConfirm') }),
@@ -570,7 +586,7 @@
                 if (!response.ok) throw new Error(status.error);
                 sheetChanging = false;
                 setChecked('sheetConfirm', false);
-                showSheetStatus(status, action === 'connect');
+                showSheetStatus(status, action === 'connect' || action === 'logout');
             } catch (error) {
                 if (session === sheetDialogSession) {
                     setText('sheetError', error.message || 'Could not update sync settings.');
