@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import io
 import os
+import re
 from pathlib import Path
 import stat
 import subprocess
@@ -23,12 +24,23 @@ def add_entry(archive, name, data, executable=False):
     archive.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED)
 
 
+def oauth_build_flags():
+    client_id = os.environ.get("GRADER_GOOGLE_OAUTH_CLIENT_ID", "")
+    client_secret = os.environ.get("GRADER_GOOGLE_OAUTH_CLIENT_SECRET", "")
+    if not client_id and not client_secret:
+        return []
+    if not re.fullmatch(r"[A-Za-z0-9_-]+\.apps\.googleusercontent\.com", client_id) or not re.fullmatch(r"[A-Za-z0-9_-]+", client_secret):
+        raise SystemExit("Set both Google Desktop OAuth client values or leave both blank.")
+    return ["-ldflags", f"-X grader/internal/sheets.EmbeddedClientID={client_id} -X grader/internal/sheets.EmbeddedClientSecret={client_secret}"]
+
+
 def package(output):
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     snapshot = subprocess.check_output(["git", "archive", "--format=zip", revision], cwd=ROOT)
     output.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "GOARCH": "amd64", "GOAMD64": "v1", "CGO_ENABLED": "0", "GOFLAGS": ""}
     manifest = []
+    oauth_flags = oauth_build_flags()
     with tempfile.TemporaryDirectory(prefix=".grader-build-", dir=output) as temp:
         staging = Path(temp)
         source = staging / "source"
@@ -43,10 +55,12 @@ def package(output):
         binary_dir.mkdir()
         for platform, binary_name in TARGETS.items():
             binary = binary_dir / binary_name
-            subprocess.run(
-                ["go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-o", str(binary), "."],
-                cwd=source, env={**env, "GOOS": platform}, check=True,
+            build = subprocess.run(
+                ["go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", *oauth_flags, "-o", str(binary), "."],
+                cwd=source, env={**env, "GOOS": platform},
             )
+            if build.returncode:
+                raise SystemExit(f"Grader build failed for {platform}.")
             name = f"Grader-{platform}-amd64"
             bundle = staging / f"{name}.zip"
             with zipfile.ZipFile(bundle, "w") as archive:

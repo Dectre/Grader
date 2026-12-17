@@ -8,7 +8,6 @@ import (
 	"errors"
 	"maps"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 )
@@ -114,22 +113,7 @@ func (s *Sync) save(id string, link Link) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(s.file), ".grader-sheets-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(data)
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), s.file); err != nil {
+	if err := writePrivateFile(s.file, data); err != nil {
 		return err
 	}
 	s.links = updated
@@ -173,7 +157,7 @@ func (s *Sync) Connect(id, input string) error {
 		return s.configErr
 	}
 	if s.client == nil {
-		return errors.New("Start Grader with a Google service account key first.")
+		return errors.New("Sign in to Google before connecting a spreadsheet.")
 	}
 	link := s.links[id]
 	if link.Destination.Spreadsheet != target {

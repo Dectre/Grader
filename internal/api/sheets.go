@@ -4,26 +4,151 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"grader/internal/manager"
 	"grader/internal/sheets"
 )
 
-func (s *Server) StartSheets(ctx context.Context, keyPath string) {
-	var publisher sheets.Publisher
-	account := ""
-	problem := "Start Grader with -sheets-key to connect Google Sheets."
+type sheetAttempt struct{ cancel context.CancelFunc }
+
+type sheetAuth struct {
+	ctx      context.Context
+	worker   context.CancelFunc
+	oauth    *sheets.OAuth
+	attempt  *sheetAttempt
+	signedIn bool
+	problem  string
+}
+
+type sheetPanelStatus struct {
+	sheets.Status
+	CanLogin     bool   `json:"can_login"`
+	SigningIn    bool   `json:"signing_in"`
+	SignedIn     bool   `json:"signed_in"`
+	LoginProblem string `json:"login_problem,omitempty"`
+}
+
+func (s *Server) StartSheets(ctx context.Context, keyPath, oauthPath string) {
+	s.sheetAuth.ctx = ctx
 	if keyPath != "" {
 		client, err := sheets.LoadClient(ctx, keyPath)
 		if err == nil {
-			publisher, account, problem = client, client.Account(), ""
+			s.setSheetWorker("google-sheets-sync.json", client, client.Account(), "")
 		} else {
-			problem = err.Error()
+			s.setSheetWorker("google-sheets-sync.json", nil, "", err.Error())
 		}
+		return
 	}
-	s.sheetSync = sheets.Open("google-sheets-sync.json", publisher, account, problem)
-	go s.sheetSync.Run(ctx, s.sheetSnapshot)
+
+	auth, err := sheets.LoadOAuth(oauthPath)
+	if err != nil {
+		s.setSheetWorker("google-sheets-sync.json", nil, "", err.Error())
+		return
+	}
+	s.sheetAuth.oauth = auth
+	login, err := auth.Restore()
+	if err != nil {
+		s.sheetAuth.problem = err.Error()
+	}
+	if login.Subject == "" {
+		s.setSheetWorker("google-sheets-sync.json", nil, "", "")
+	} else {
+		s.activateSheetLogin(login)
+	}
+}
+
+func (s *Server) setSheetWorker(path string, client sheets.Publisher, account, problem string) {
+	if s.sheetAuth.worker != nil {
+		s.sheetAuth.worker()
+	}
+	ctx, cancel := context.WithCancel(s.sheetAuth.ctx)
+	s.sheetAuth.worker = cancel
+	worker := sheets.Open(path, client, account, problem)
+	s.sheetSync = worker
+	go worker.Run(ctx, s.sheetSnapshot)
+}
+
+func (s *Server) activateSheetLogin(login sheets.Login) {
+	s.sheetAuth.signedIn = true
+	s.setSheetWorker(login.SettingsPath(), s.sheetAuth.oauth.Client(s.sheetAuth.ctx, login), login.Email, "")
+}
+
+func (s *Server) sheetPanel(id string) sheetPanelStatus {
+	return sheetPanelStatus{
+		Status: s.sheetSync.Status(id), CanLogin: s.sheetAuth.oauth != nil,
+		SigningIn: s.sheetAuth.attempt != nil, SignedIn: s.sheetAuth.signedIn, LoginProblem: s.sheetAuth.problem,
+	}
+}
+
+func (s *Server) handleSheetLogin(c *gin.Context) {
+	if _, ok := s.sheetSettingsAvailable(c); !ok {
+		return
+	}
+	auth := &s.sheetAuth
+	if auth.oauth == nil {
+		c.String(http.StatusConflict, "This Grader build has no Desktop OAuth client configured.")
+		return
+	}
+	if auth.attempt != nil {
+		auth.attempt.cancel()
+		auth.attempt = nil
+	}
+	ctx, cancel := context.WithTimeout(auth.ctx, 5*time.Minute)
+	url, finish, err := auth.oauth.Begin(ctx)
+	if err != nil {
+		cancel()
+		auth.problem = err.Error()
+		c.String(http.StatusBadGateway, err.Error())
+		return
+	}
+	attempt := &sheetAttempt{cancel: cancel}
+	auth.attempt = attempt
+	auth.problem = ""
+	go func() {
+		defer cancel()
+		login, err := finish()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if auth.attempt != attempt {
+			return
+		}
+		auth.attempt = nil
+		if err != nil {
+			auth.problem = err.Error()
+			return
+		}
+		if err := login.Save(); err != nil {
+			auth.problem = "Could not save your Google sign-in on this computer."
+			return
+		}
+		s.activateSheetLogin(login)
+	}()
+	c.Redirect(http.StatusSeeOther, url)
+}
+
+func (s *Server) handleSheetLogout(c *gin.Context) {
+	id, ok := s.sheetSettingsAvailable(c)
+	if !ok {
+		return
+	}
+	if s.sheetAuth.oauth == nil {
+		c.JSON(http.StatusConflict, gin.H{"error": "No Google browser sign-in to disconnect."})
+		return
+	}
+	if err := sheets.ForgetLogin(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not remove the saved Google sign-in."})
+		return
+	}
+	if s.sheetAuth.attempt != nil {
+		s.sheetAuth.attempt.cancel()
+		s.sheetAuth.attempt = nil
+	}
+	s.sheetAuth.signedIn = false
+	s.sheetAuth.problem = ""
+	s.setSheetWorker("google-sheets-sync.json", nil, "", "")
+	c.JSON(http.StatusOK, s.sheetPanel(id))
 }
 
 func (s *Server) sheetSnapshot(id string) ([][]any, error) {
@@ -69,7 +194,7 @@ func (s *Server) sheetSettingsAvailable(c *gin.Context) (string, bool) {
 
 func (s *Server) handleSheetStatus(c *gin.Context) {
 	if id, ok := s.sheetSettingsAvailable(c); ok {
-		c.JSON(http.StatusOK, s.sheetSync.Status(id))
+		c.JSON(http.StatusOK, s.sheetPanel(id))
 	}
 }
 
@@ -110,5 +235,5 @@ func (s *Server) handleSheetSettings(c *gin.Context) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, s.sheetSync.Status(id))
+	c.JSON(http.StatusOK, s.sheetPanel(id))
 }

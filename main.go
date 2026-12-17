@@ -73,13 +73,20 @@ func run() error {
 	lanKey := flag.String("lan-key", "", "path to the LAN TLS private key")
 	sqliteAction := flag.String("sqlite", "", "assignment storage migration: preview, apply or rollback")
 	assignment := flag.String("assignment", "", "assignment name or ID for -sqlite")
+	oauthClient := flag.String("sheets-oauth-client", "", "optional Google Desktop OAuth client configuration")
 	sheetsKey := flag.String("sheets-key", "", "Google service account JSON key for optional Sheets sync")
 	graderName := flag.String("grader-name", "Local host", "editor label for local grade history")
 	flag.Parse()
 	if *lanAddress != "" && (*lanCert == "" || *lanKey == "") {
 		return fmt.Errorf("LAN requires -lan-cert and -lan-key")
 	}
-	for _, p := range []*string{lanCert, lanKey, sheetsKey} {
+	if *oauthClient == "" {
+		candidate := filepath.Join(filepath.Dir(exe), "google-oauth-client.json")
+		if _, err := os.Lstat(candidate); err == nil {
+			*oauthClient = candidate
+		}
+	}
+	for _, p := range []*string{lanCert, lanKey, sheetsKey, oauthClient} {
 		if *p != "" {
 			resolved, err := filepath.Abs(*p)
 			if err != nil {
@@ -124,7 +131,7 @@ func run() error {
 	grader := api.NewServer(staticFS)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	grader.StartSheets(ctx, *sheetsKey)
+	grader.StartSheets(ctx, *sheetsKey, *oauthClient)
 	var lan *lanAccess
 	if *lanAddress != "" {
 		lan, err = startLAN(*lanAddress, *lanHost, *lanCert, *lanKey, grader)

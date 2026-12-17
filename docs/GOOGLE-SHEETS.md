@@ -1,49 +1,35 @@
-# Google Sheets sync
+# راه‌اندازی Google Sheets در Grader
 
-Grader can send committed grading results to a Google spreadsheet on a
-per-assignment basis. Grader saves grades locally first. It retries pending
-updates while it is running and checks for changes when it restarts. A
-spreadsheet failure does not interrupt grading.
+## اتصال با حساب گوگل
 
-## Connect a spreadsheet
+۱. داخل صفحهٔ تصحیح **Google Sheets** و بعد **Sign in with Google** را بزنید.
+۲. حساب گوگل را انتخاب و دسترسی را تأیید کنید. به Grader برگردید، لینک شیتی را که اجازهٔ ویرایشش را دارید وارد کنید و **Connect** را بزنید.
+۳. Grader یک تب مخصوص همین تکلیف می‌سازد. **Open spreadsheet** همان تب را باز می‌کند.
 
-1. In a Google Cloud project, enable the Google Sheets API, create a service
-   account, and download its JSON key. This service account needs no project
-   roles for Grader. Store its key separately from the grading data and repository.
-   [Google Workspace credential setup](https://developers.google.com/workspace/guides/create-credentials)
-2. Share the target spreadsheet with the service account's email as **Editor**.
-3. Start the Windows app with the key. If you already use a custom Grader data
-   folder, keep passing its existing path with `-data-dir`.
+نمره و یادداشت ابتدا روی کامپیوتر ذخیره می‌شوند. اگر اتصال قطع شود، Grader هنگام اجرا دوباره تلاش می‌کند. **Pause** ارسال‌های تکلیف را متوقف می‌کند. **Sign out** ورود ذخیره‌شده را از همین نصب حذف می‌کند.
 
-   ```powershell
-   .\Grader.exe -sheets-key "C:\Private\grader-service-account.json"
-   ```
+## آماده‌سازی یک‌بارهٔ نسخه برای سازندهٔ پروژه
 
-   On macOS and Linux, use `./grader -sheets-key "/path/to/key.json"`.
-4. Open the assignment and select **Google Sheets**. Paste the spreadsheet
-   link, confirm the data to send, and choose **Connect**. Use **Open
-   spreadsheet** to inspect the result and **Pause** to stop future updates.
+اگر دکمهٔ ورود غیرفعال است، این نسخه شناسهٔ OAuth برنامه را ندارد. این تنظیم یک‌بار در پروژهٔ Google Cloud سازنده انجام می‌شود.
 
-The connection creates a managed tab for the assignment. Its roster contains
-student names and IDs, numeric scores, statuses, the general note, and the
-note for each question. The tab mirrors Grader, so edits made within it can
-be replaced by the next sync. Other tabs and the original submission files
-are outside this export. The credentials stay in the supplied local file.
+۱. Google Sheets API را فعال و صفحهٔ رضایت OAuth را تنظیم کنید. برای اتصال به شیت‌های موجود، Grader از مجوز `https://www.googleapis.com/auth/spreadsheets` استفاده می‌کند.
+۲. یک OAuth client از نوع **Desktop app** بسازید و فایل تنظیمات آن را با نام `google-oauth-client.json` کنار فایل اجرایی قرار دهید. مسیر دیگری هم با `-sheets-oauth-client` قابل انتخاب است.
+۳. برای بستن نسخهٔ توزیع، سازنده می‌تواند شناسهٔ Desktop OAuth و مقدار همراهش را با متغیرهای `grader/internal/sheets.EmbeddedClientID` و `grader/internal/sheets.EmbeddedClientSecret` هنگام build وارد کند. فایل تنظیمات واقعی را در Git نگذارید.
 
-Grader persists the connection and the last confirmed snapshot ID in
-`google-sheets-sync.json` beside the `Assignments` directory. After closing
-the app, offline updates resume the next time it runs with the key. The
-setting and the file can be backed up with your local grading data.
+در حالت External و Testing باید حساب آزمایش‌کننده در Google Cloud مجاز باشد. در این حالت مجوز معمولاً بعد از هفت روز منقضی می‌شود. انتشار عمومی ممکن است نیازمند تأیید Google باشد.
 
-## ?????????? ?????
+برای ساخت از GitHub Actions، سازنده می‌تواند `GRADER_GOOGLE_OAUTH_CLIENT_ID` را به‌عنوان Repository variable و `GRADER_GOOGLE_OAUTH_CLIENT_SECRET` را به‌عنوان Repository secret تنظیم کند. بستهٔ ساخته‌شده با این تنظیمات، دکمهٔ ورود فعال دارد.
 
-?? ?????? Google Cloud? ????? Sheets API ?? ???? ???? ? ???? Grader ??
-Service Account ??????. ??? ???? ?? ?? ????? ????? ???? ???? ???????
-**Editor** ?? ?????? ???????. ???? ???? JSON ?? ??? ???????? ??? ????? ?
-????? ?? ?? `-sheets-key` ?? ?????? ?????.
+[راهنمای OAuth دسکتاپ](https://developers.google.com/identity/protocols/oauth2/native-app) · [مجوزهای Google Sheets](https://developers.google.com/workspace/sheets/api/scopes) · [حالت آزمایشی Google Cloud](https://support.google.com/cloud/answer/15549945)
 
-???? ????? **Google Sheets** ?? ??? ???? ? ?? ?? ???????? ???? ????
-????? ??????? ?? ????? ????. Grader ?????? ????????? ?? ?? ?? ?? ?????
-????? ????????. ???? ??????? ??? ??? ????? ?? ????? ?????. ?????? ???
-?? ????? ?????? ?????? ???? ?????????? ???? ??????. ????? **Pause**
-????????? ???? ?? ????? ??????.
+## تنظیم قدیمی حساب سرویس
+
+نسخه‌هایی که با حساب سرویس راه‌اندازی شده‌اند می‌توانند با همان `-sheets-key` کار کنند. در ویندوز:
+
+```powershell
+.\Grader.exe -sheets-key "C:\Private\grader-service-account.json"
+```
+
+کلید حساب سرویس با تنظیم Desktop OAuth فرق دارد. حساب سرویس فقط وقتی می‌تواند روی شیت بنویسد که دسترسی Editor داشته باشد.
+
+تنظیمات مقصد حساب‌های گوگل جدا ذخیره می‌شوند. فایل `.grader-google-login.json` شامل دسترسی ورود است و باید در پوشهٔ محلی داده بماند. نسخهٔ پشتیبان عمومی یا اشتراکی را بدون این فایل تهیه کنید.

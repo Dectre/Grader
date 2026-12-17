@@ -28,6 +28,7 @@ type Server struct {
 	staticFS  embed.FS
 	mu        sync.Mutex
 	sheetSync *sheets.Sync
+	sheetAuth sheetAuth
 }
 
 func NewServer(staticFS embed.FS) *Server {
@@ -69,6 +70,8 @@ func (s *Server) setupRoutes() {
 	grading := s.router.Group("/api/v1/assignments/:assignment")
 	grading.GET("/sheets", s.handleSheetStatus)
 	grading.POST("/sheets", s.handleSheetSettings)
+	grading.POST("/sheets/login", s.handleSheetLogin)
+	grading.POST("/sheets/logout", s.handleSheetLogout)
 	grading.GET("/init", s.scoped((*gradingSession).handleInit))
 	grading.GET("/student/:id", s.scoped((*gradingSession).handleGetStudent))
 	grading.POST("/student/:id/draft", s.scoped((*gradingSession).handleDraft))
