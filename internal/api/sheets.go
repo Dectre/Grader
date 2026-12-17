@@ -213,6 +213,24 @@ func (s *Server) handleSheetSettings(c *gin.Context) {
 	}
 	var err error
 	switch input.Action {
+	case "create":
+		if !s.sheetAuth.signedIn {
+			err = errors.New("Sign in to your Google account to create a spreadsheet.")
+		} else if !input.Confirm {
+			err = errors.New("Confirm sending saved grades to your Google Drive.")
+		} else {
+			var assignment manager.Assignment
+			assignment, err = manager.ResolveAssignment(id)
+			if err == nil {
+				err = s.sheetSync.Create(id, "Grader - "+assignment.Name)
+			}
+		}
+	case "retry_creation":
+		if !input.Confirm {
+			err = errors.New("Confirm that you checked Google Drive before retrying creation.")
+		} else {
+			err = s.sheetSync.RetryCreation(id)
+		}
 	case "connect":
 		if !input.Confirm {
 			err = errors.New("Confirm that saved grades may be sent to this spreadsheet.")
@@ -229,7 +247,7 @@ func (s *Server) handleSheetSettings(c *gin.Context) {
 			s.sheetSync.Request(id, true)
 		}
 	default:
-		err = errors.New("Choose Connect, Pause, or Sync now.")
+		err = errors.New("Choose Create, Connect, Pause, or Sync now.")
 	}
 	if err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})

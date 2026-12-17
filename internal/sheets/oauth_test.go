@@ -87,6 +87,9 @@ func TestDesktopOAuthRejectsWrongStateAndRestoresOfflineAccess(t *testing.T) {
 		query.Get("code_challenge_method") != "S256" || query.Get("state") == "" {
 		t.Fatal("OAuth request does not use offline authorization, PKCE and state")
 	}
+	if !strings.Contains(query.Get("scope"), fileScope) || strings.Contains(query.Get("scope"), scope) {
+		t.Fatal("wrong Drive file scope", query.Get("scope"))
+	}
 	redirect := query.Get("redirect_uri")
 	if !strings.HasPrefix(redirect, "http://127.0.0.1:") {
 		t.Fatal("callback is not loopback-only")
