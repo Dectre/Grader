@@ -279,8 +279,12 @@ The `index.html`, `select.html`, and `fonts/` are **embedded** into the binary v
 Back up the entire Assignments directory before upgrading. On first read,
 legacy entries receive random stable IDs and retain their original folders.
 The original registry is kept as assignments.json.legacy and the previous
-revision as assignments.json.bak. Renaming changes the title only. New API
-clients select by ID. Archive hides a record without deleting any files.
+revision as assignments.json.bak. An interrupted upgrade resumes when the
+legacy backup matches the current registry. If the primary registry is
+missing and either backup exists, Grader waits for recovery. Renaming
+changes the title only. New API clients select by ID. Archive hides a record
+without deleting files. An assignment whose folder has been moved or removed
+stays unavailable until its folder is restored.
 
 To restore an archived assignment, stop Grader, copy the folder and registry,
 remove the archived field on that ID in assignments.json, check for duplicate

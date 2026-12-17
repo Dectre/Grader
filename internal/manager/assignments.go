@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,8 @@ import (
 )
 
 const assignmentsDir = "Assignments"
+
+var ErrAssignmentFolderMissing = errors.New("assignment folder is missing")
 
 type Assignment struct {
 	ID         string `json:"id"`
@@ -59,7 +62,17 @@ func rejectLink(path string) error {
 }
 
 func (a Assignment) checkPath() error {
-	for _, rel := range []string{"", "Data", "output", "PDFs", "Data/students.csv", "Data/rubric.csv", "output/grades.csv", "output/grades.xlsx", "output/grades.csv.bak"} {
+	folder, err := os.Lstat(a.Path())
+	if errors.Is(err, os.ErrNotExist) {
+		return ErrAssignmentFolderMissing
+	}
+	if err != nil {
+		return err
+	}
+	if !folder.IsDir() {
+		return errors.New("invalid assignment folder")
+	}
+	for _, rel := range []string{"Data", "output", "PDFs", "Data/students.csv", "Data/rubric.csv", "output/grades.csv", "output/grades.xlsx", "output/grades.csv.bak"} {
 		if err := rejectLink(filepath.Join(a.Path(), rel)); err != nil {
 			return err
 		}
@@ -94,8 +107,10 @@ func readRegistry(writeUpgrade bool) (registry, error) {
 	migrate := false
 	switch {
 	case os.IsNotExist(err):
-		if _, err := os.Stat(registryPath() + ".bak"); !os.IsNotExist(err) {
-			return r, errors.New("missing registry, check backup")
+		for _, suffix := range []string{".bak", ".legacy"} {
+			if _, err := os.Lstat(registryPath() + suffix); !errors.Is(err, os.ErrNotExist) {
+				return r, errors.New("missing registry, check backup")
+			}
 		}
 		entries, err := os.ReadDir(assignmentsDir)
 		if err != nil {
@@ -139,21 +154,8 @@ func readRegistry(writeUpgrade bool) (registry, error) {
 	}
 	if migrate && writeUpgrade {
 		if data != nil {
-			// A permanent pre-migration copy survives later rolling backups.
-			f, err := os.OpenFile(registryPath()+".legacy", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-			if err != nil {
+			if err := preserveLegacyRegistry(data); err != nil {
 				return r, err
-			}
-			_, err = f.Write(data)
-			if err == nil {
-				err = f.Sync()
-			}
-			closeErr := f.Close()
-			if err != nil {
-				return r, err
-			}
-			if closeErr != nil {
-				return r, closeErr
 			}
 		}
 		if err := saveRegistry(r); err != nil {
@@ -161,6 +163,32 @@ func readRegistry(writeUpgrade bool) (registry, error) {
 		}
 	}
 	return r, nil
+}
+
+// A completed backup can outlast an interruption before the registry is replaced.
+func preserveLegacyRegistry(data []byte) error {
+	path := registryPath() + ".legacy"
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return replaceFile(path, func(dst io.Writer) error {
+			_, err := dst.Write(data)
+			return err
+		})
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() != int64(len(data)) {
+		return errors.New("legacy registry backup conflicts with current registry")
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(saved, data) {
+		return errors.New("legacy registry backup conflicts with current registry")
+	}
+	return nil
 }
 
 func newAssignment(name string) Assignment {
