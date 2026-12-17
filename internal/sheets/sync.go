@@ -18,11 +18,18 @@ type Publisher interface {
 	Publish(context.Context, Destination, [][]any) error
 }
 
+type Creator interface {
+	FindSpreadsheet(context.Context, string) (string, error)
+	CreateSpreadsheet(context.Context, string, string) (string, error)
+}
+
 type Link struct {
-	Enabled     bool        `json:"enabled"`
-	Destination Destination `json:"destination"`
-	Digest      string      `json:"digest,omitempty"`
-	LastSync    string      `json:"last_sync,omitempty"`
+	CreateTitle     string      `json:"create_title,omitempty"`
+	CreateAttempted bool        `json:"create_attempted,omitempty"`
+	Enabled         bool        `json:"enabled"`
+	Destination     Destination `json:"destination"`
+	Digest          string      `json:"digest,omitempty"`
+	LastSync        string      `json:"last_sync,omitempty"`
 }
 
 type storedConfig struct {
@@ -39,13 +46,15 @@ type pending struct {
 }
 
 type Status struct {
-	Available bool   `json:"available"`
-	Account   string `json:"account,omitempty"`
-	Enabled   bool   `json:"enabled"`
-	URL       string `json:"url,omitempty"`
-	State     string `json:"state"`
-	Message   string `json:"message,omitempty"`
-	LastSync  string `json:"last_sync,omitempty"`
+	Creating          bool   `json:"creating"`
+	CreationUncertain bool   `json:"creation_uncertain"`
+	Available         bool   `json:"available"`
+	Account           string `json:"account,omitempty"`
+	Enabled           bool   `json:"enabled"`
+	URL               string `json:"url,omitempty"`
+	State             string `json:"state"`
+	Message           string `json:"message,omitempty"`
+	LastSync          string `json:"last_sync,omitempty"`
 }
 
 type Sync struct {
@@ -98,7 +107,8 @@ func (s *Sync) load() error {
 	}
 	for _, link := range config.Links {
 		d := link.Destination
-		if d.Tab <= 0 || !sheetIDPattern.MatchString(d.Spreadsheet) || len(d.Marker) != 26 || !sheetIDPattern.MatchString(d.Marker) {
+		if d.Tab <= 0 || len(d.Marker) != 26 || !sheetIDPattern.MatchString(d.Marker) ||
+			(!sheetIDPattern.MatchString(d.Spreadsheet) && !(d.Spreadsheet == "" && link.CreateTitle != "")) {
 			return errors.New("invalid Google Sheets destination")
 		}
 	}
@@ -126,9 +136,12 @@ func (s *Sync) Status(id string) Status {
 	link, exists := s.links[id]
 	status := Status{Available: s.client != nil && s.configErr == nil, Account: s.account, Enabled: link.Enabled,
 		LastSync: link.LastSync, State: "off", Message: s.problem}
-	if exists {
+	if exists && link.Destination.Spreadsheet != "" {
 		status.URL = link.Destination.URL()
 	}
+	status.Creating = exists && link.Destination.Spreadsheet == "" && link.Enabled
+	job := s.jobs[id]
+	status.CreationUncertain = status.Creating && link.CreateAttempted && job != nil && job.cancel == nil
 	if s.configErr != nil {
 		status.Message = s.configErr.Error()
 	} else if link.Enabled && s.client == nil {
@@ -168,6 +181,43 @@ func (s *Sync) Connect(id, input string) error {
 		return errors.New("Could not save the spreadsheet connection locally.")
 	}
 	s.cancel(id)
+	s.schedule(id, true)
+	return nil
+}
+
+func (s *Sync) Create(id, title string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.configErr != nil {
+		return s.configErr
+	}
+	if _, ok := s.client.(Creator); !ok {
+		return errors.New("Sign in to Google before creating a spreadsheet.")
+	}
+	link := s.links[id]
+	if link.Destination.Marker == "" {
+		link = Link{Destination: newDestination(""), CreateTitle: title}
+	}
+	link.Enabled = true
+	if err := s.save(id, link); err != nil {
+		return errors.New("Could not save the spreadsheet creation request locally.")
+	}
+	s.schedule(id, false)
+	return nil
+}
+
+func (s *Sync) RetryCreation(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	link, job := s.links[id], s.jobs[id]
+	if !link.Enabled || link.Destination.Spreadsheet != "" || !link.CreateAttempted ||
+		job == nil || job.cancel != nil {
+		return errors.New("There is no uncertain spreadsheet creation to retry.")
+	}
+	link.CreateAttempted = false
+	if err := s.save(id, link); err != nil {
+		return errors.New("Could not save the retry request locally.")
+	}
 	s.schedule(id, true)
 	return nil
 }
@@ -262,7 +312,14 @@ func (s *Sync) process(ctx context.Context, id string, snapshot func(string) ([]
 	s.mu.Unlock()
 	defer cancel()
 
-	digest, err := s.publish(work, id, snapshot, link, force)
+	var err error
+	if link.Destination.Spreadsheet == "" {
+		link, err = s.create(work, id, job, link)
+	}
+	var digest string
+	if err == nil {
+		digest, err = s.publish(work, id, snapshot, link, force)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if job != s.jobs[id] {
@@ -284,6 +341,57 @@ func (s *Sync) process(ctx context.Context, id string, snapshot func(string) ([]
 	} else {
 		job.status = ""
 	}
+}
+
+func (s *Sync) saveCreation(ctx context.Context, id string, job *pending, link Link) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.jobs[id] != job || ctx.Err() != nil {
+		return context.Canceled
+	}
+	if err := s.save(id, link); err != nil {
+		return errors.New("Could not save spreadsheet creation progress locally.")
+	}
+	return nil
+}
+
+func (s *Sync) create(ctx context.Context, id string, job *pending, link Link) (Link, error) {
+	creator, ok := s.client.(Creator)
+	if !ok {
+		return link, errors.New("Google spreadsheet creation is unavailable.")
+	}
+
+	found, err := creator.FindSpreadsheet(ctx, link.Destination.Marker)
+	if err != nil {
+		return link, err
+	}
+	if found == "" {
+		if link.CreateAttempted {
+			return link, errors.New("Google may have created the spreadsheet. Grader will search Drive again before retrying.")
+		}
+		// Persist intent before sending the non-idempotent create request.
+		link.CreateAttempted = true
+		if err := s.saveCreation(ctx, id, job, link); err != nil {
+			return link, err
+		}
+		found, err = creator.CreateSpreadsheet(ctx, link.CreateTitle, link.Destination.Marker)
+		if err != nil {
+			if rejectedCreation(err) {
+				link.CreateAttempted = false
+				if saveErr := s.saveCreation(ctx, id, job, link); saveErr != nil {
+					return link, saveErr
+				}
+			}
+			return link, err
+		}
+	}
+
+	link.Destination.Spreadsheet = found
+	link.CreateAttempted = false
+	if err := s.saveCreation(ctx, id, job, link); err != nil {
+		return link, err
+	}
+	return link, nil
 }
 
 func (s *Sync) publish(ctx context.Context, id string, snapshot func(string) ([][]any, error), link Link, force bool) (string, error) {

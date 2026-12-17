@@ -21,10 +21,12 @@ import (
 )
 
 const (
-	endpoint  = "https://sheets.googleapis.com/v4/spreadsheets/"
-	tokenURL  = "https://oauth2.googleapis.com/token"
-	scope     = "https://www.googleapis.com/auth/spreadsheets"
-	markerKey = "grader.managed"
+	endpoint   = "https://sheets.googleapis.com/v4/spreadsheets/"
+	tokenURL   = "https://oauth2.googleapis.com/token"
+	scope      = "https://www.googleapis.com/auth/spreadsheets"
+	fileScope  = "https://www.googleapis.com/auth/drive.file"
+	driveFiles = "https://www.googleapis.com/drive/v3/files"
+	markerKey  = "grader.managed"
 )
 
 var sheetIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,160}$`)
@@ -229,7 +231,7 @@ func (c *Client) call(ctx context.Context, method, target string, body, result a
 	}
 	defer response.Body.Close()
 	switch response.StatusCode {
-	case http.StatusOK:
+	case http.StatusOK, http.StatusCreated:
 		if result != nil {
 			if err := json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(result); err != nil {
 				return errors.New("Google Sheets returned an unreadable response.")
@@ -237,14 +239,81 @@ func (c *Client) call(ctx context.Context, method, target string, body, result a
 		}
 		return nil
 	case http.StatusUnauthorized:
-		return errors.New("Google rejected the authorization. Sign in again or check the configured credentials.")
+		return serviceError(response.StatusCode, "Google rejected the authorization. Sign in again or check the configured credentials.")
 	case http.StatusForbidden:
-		return errors.New("Google denied access. Enable the Sheets API and check that the connected account can edit this spreadsheet.")
+		return serviceError(response.StatusCode, "Google denied access. Check that the Sheets and Drive APIs are enabled and this account has access to the file.")
 	case http.StatusNotFound:
-		return errors.New("Google could not find the spreadsheet. Check the link and sharing.")
+		return serviceError(response.StatusCode, "Google could not find the spreadsheet. Check the link and sharing.")
 	case http.StatusTooManyRequests:
-		return errors.New("Google Sheets is rate limiting updates. Grader will retry.")
+		return serviceError(response.StatusCode, "Google is rate limiting updates. Grader will retry.")
 	default:
-		return fmt.Errorf("Google rejected the spreadsheet update (HTTP %d). Grader will retry.", response.StatusCode)
+		return serviceError(response.StatusCode, fmt.Sprintf("Google rejected the request (HTTP %d). Grader will retry.", response.StatusCode))
 	}
+}
+
+type httpError struct {
+	status  int
+	message string
+}
+
+func (e *httpError) Error() string { return e.message }
+
+func serviceError(status int, message string) error {
+	return &httpError{status: status, message: message}
+}
+
+// A definite rejection did not create a file. Ambiguous failures require a
+// lookup before sending another create request.
+func rejectedCreation(err error) bool {
+	var response *httpError
+	return errors.As(err, &response) && response.status >= 400 && response.status < 500 && response.status != http.StatusRequestTimeout
+}
+
+func (c *Client) FindSpreadsheet(ctx context.Context, marker string) (string, error) {
+	if len(marker) != 26 || !sheetIDPattern.MatchString(marker) {
+		return "", errors.New("Invalid spreadsheet creation reference.")
+	}
+	query := url.Values{
+		"q":        {fmt.Sprintf("trashed = false and mimeType = 'application/vnd.google-apps.spreadsheet' and appProperties has { key='graderCreation' and value='%s' }", marker)},
+		"fields":   {"files(id),nextPageToken,incompleteSearch"},
+		"pageSize": {"100"},
+	}
+	var result struct {
+		Files []struct {
+			ID string `json:"id"`
+		} `json:"files"`
+		Next       string `json:"nextPageToken"`
+		Incomplete bool   `json:"incompleteSearch"`
+	}
+	if err := c.call(ctx, http.MethodGet, driveFiles+"?"+query.Encode(), nil, &result); err != nil {
+		return "", err
+	}
+	if len(result.Files) > 1 || result.Next != "" || result.Incomplete {
+		return "", errors.New("Google Drive returned an ambiguous spreadsheet search. Review the files in Drive.")
+	}
+	if len(result.Files) == 1 {
+		if !sheetIDPattern.MatchString(result.Files[0].ID) {
+			return "", errors.New("Google Drive returned an invalid spreadsheet ID.")
+		}
+		return result.Files[0].ID, nil
+	}
+	return "", nil
+}
+
+func (c *Client) CreateSpreadsheet(ctx context.Context, title, marker string) (string, error) {
+	var file struct {
+		ID string `json:"id"`
+	}
+	body := map[string]any{
+		"name":          title,
+		"mimeType":      "application/vnd.google-apps.spreadsheet",
+		"appProperties": map[string]string{"graderCreation": marker},
+	}
+	if err := c.call(ctx, http.MethodPost, driveFiles+"?fields=id", body, &file); err != nil {
+		return "", err
+	}
+	if !sheetIDPattern.MatchString(file.ID) {
+		return "", errors.New("Google created a file but returned no usable ID. Searching Drive to recover it.")
+	}
+	return file.ID, nil
 }

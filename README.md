@@ -367,7 +367,7 @@ after you discard your edits in the current tab.
 
 ## Google Sheets
 
-Connect an assignment from **Google Sheets** to mirror saved grades and notes.
+Open **Google Sheets**, sign in, and create a native spreadsheet in your Drive for the assignment. Grader mirrors saved grades and notes to that spreadsheet.
 Grader saves locally and retries after a connection loss. See the [setup guide](docs/GOOGLE-SHEETS.md).
 
 ## Grade history

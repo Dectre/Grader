@@ -34,6 +34,7 @@ type OAuth struct {
 type Login struct {
 	ClientID string       `json:"client_id"`
 	Subject  string       `json:"subject"`
+	Scope    string       `json:"scope"`
 	Email    string       `json:"email"`
 	Token    oauth2.Token `json:"token"`
 }
@@ -66,7 +67,7 @@ func LoadOAuth(path string) (*OAuth, error) {
 				AuthURL: "https://accounts.google.com/o/oauth2/v2/auth", TokenURL: tokenURL,
 				AuthStyle: oauth2.AuthStyleInParams,
 			},
-			Scopes: []string{scope, "openid", "email"},
+			Scopes: []string{fileScope, "openid", "email"},
 		},
 		http: &http.Client{Timeout: 10 * time.Second, CheckRedirect: refuseRedirect},
 	}, nil
@@ -128,7 +129,7 @@ func (a *OAuth) exchange(ctx context.Context, config oauth2.Config, code, verifi
 	if err != nil || token.RefreshToken == "" {
 		return Login{}, errors.New("Google did not authorize offline access. Try signing in again.")
 	}
-	if granted, ok := token.Extra("scope").(string); ok && !slices.Contains(strings.Fields(granted), scope) {
+	if granted, ok := token.Extra("scope").(string); ok && !slices.Contains(strings.Fields(granted), fileScope) {
 		return Login{}, errors.New("Google Sheets access was declined. Sign in again and allow spreadsheet access.")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://openidconnect.googleapis.com/v1/userinfo", nil)
@@ -149,7 +150,7 @@ func (a *OAuth) exchange(ctx context.Context, config oauth2.Config, code, verifi
 		profile.Subject == "" || profile.Email == "" {
 		return Login{}, errors.New("Could not verify the signed-in Google account.")
 	}
-	return Login{ClientID: config.ClientID, Subject: profile.Subject, Email: profile.Email, Token: *token}, nil
+	return Login{ClientID: config.ClientID, Subject: profile.Subject, Scope: fileScope, Email: profile.Email, Token: *token}, nil
 }
 
 func (a *OAuth) Restore() (Login, error) {
@@ -159,7 +160,7 @@ func (a *OAuth) Restore() (Login, error) {
 	}
 	var login Login
 	if err != nil || json.Unmarshal(data, &login) != nil || login.ClientID != a.config.ClientID ||
-		login.Subject == "" || login.Email == "" || login.Token.RefreshToken == "" {
+		login.Subject == "" || login.Email == "" || login.Token.RefreshToken == "" || login.Scope != fileScope {
 		return Login{}, errors.New("Saved Google sign-in could not be restored. Sign in again.")
 	}
 	return login, nil
