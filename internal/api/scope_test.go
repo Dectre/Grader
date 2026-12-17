@@ -1,9 +1,11 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -30,7 +32,7 @@ func TestIsolatedAssignmentsAndStaleWrite(t *testing.T) {
 	if s.sessions["HW9"].dm.Students[0].TotalScore != 15 || s.sessions["HW10"].dm.Students[0].TotalScore != 7 {
 		t.Fatal("grades crossed assignments")
 	}
-	if w := request(s, "POST", gradePath, initialGrade, "stale"); w.Code != 409 {
+	if w := request(s, "POST", gradePath, initialGrade, "stale"); w.Code != 409 || !strings.Contains(w.Body.String(), "record_changed") {
 		t.Fatal("stale revision accepted", w.Code)
 	}
 	var wg sync.WaitGroup
@@ -49,4 +51,25 @@ func TestIsolatedAssignmentsAndStaleWrite(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestReviewedGradeCannotBeSavedAgainstDifferentDocument(t *testing.T) {
+	server := fixture(t)
+	state := server.sessions["HW9"]
+	student := state.findStudent("0003")
+	snapshot := snapshotDigest(state.documentSnapshot(student))
+	mismatched := `{"grades":{"Q1":7},"document_revision":"stale-document"}`
+	if w := post(server, gradePath, mismatched); w.Code != 409 || !strings.Contains(w.Body.String(), "document_changed") {
+		t.Fatal(w.Code, w.Body)
+	}
+	if state.findStudent("0003").IsSubmitted {
+		t.Fatal("mismatched document changed the record")
+	}
+	payload, err := json.Marshal(map[string]any{"grades": map[string]int{"Q1": 7}, "document_revision": snapshot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := post(server, gradePath, string(payload)); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
 }
