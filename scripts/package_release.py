@@ -35,7 +35,8 @@ def package(output):
         with zipfile.ZipFile(io.BytesIO(snapshot)) as committed:
             committed.extractall(source)
         toolchain = subprocess.check_output(["go", "env", "GOVERSION"], cwd=source, env=env, text=True).strip()
-        documents = [source / name for name in ("README.md", "LICENSE", "docs/RELEASE.md")]
+        documents = [source / name for name in ("README.md", "LICENSE")]
+        documents.extend((source / "docs").glob("*.md"))
         documents.extend(path for path in (source / "licenses").rglob("*") if path.is_file())
         documents.extend(path for path in (source / "viewer").rglob("LICENSE*") if path.is_file())
         binary_dir = staging / "bin"
