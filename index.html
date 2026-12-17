@@ -1305,6 +1305,7 @@
                 info.id = latest.draft?.id || '';
                 info.base = latest.draft_base;
                 info.pending = null;
+                info.compare = null;
             } else {
                 state.drafts.delete(student.id);
             }
@@ -1318,6 +1319,7 @@
             state.recordConflicts.delete(student.id);
             const { grades, comments, not_submitted, question_notes } = review.result;
             state.sessionEdits[student.id] = review.result;
+            el('draftRecovery').hidden = true;
             applyGradesToForm(student, grades, comments, not_submitted, question_notes);
             updateDropdown();
             updateFlagButton();
