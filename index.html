@@ -239,6 +239,12 @@
     #btnGradeHistory[hidden] { display: none; }
     #historyEvents { max-height: 46vh; overflow-y: auto; }
     #historyEvents pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    #gradeConflict { width: min(96vw, 680px); }
+    #conflictRows { display: grid; gap: .75rem; margin: .75rem 0; }
+    .conflict-row { border: 1px solid var(--border); border-radius: 6px; padding: .6rem; }
+    .conflict-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+    .conflict-values pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: .25rem 0; }
+    .conflict-row select { max-width: 100%; }
     #draftComparison { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
 </style>
 </head>
@@ -338,6 +344,7 @@
             <footer class="grading-footer">
                 <div id="queueMessage" role="status"></div>
                 <div id="saveMessage" role="status" aria-live="polite"></div>
+                <button type="button" class="btn" id="btnReviewConflict" onclick="openGradeConflict()" hidden>Review changes</button>
                 <div class="btn-row">
                     <button class="btn btn-clear" onclick="clearInputs()">Clear</button>
                     <button class="btn btn-submit" id="btnSubmit" onclick="submitGrade()">Submit</button>
@@ -422,6 +429,16 @@
             <form method="dialog"><button class="btn" type="submit">Close</button></form>
         </div>
     </dialog>
+    <dialog id="gradeConflict" class="document-dialog" aria-labelledby="conflictTitle">
+        <h2 id="conflictTitle">Review grade changes</h2>
+        <p id="conflictStatus" role="status"></p>
+        <div id="conflictRows"></div>
+        <div class="btn-row">
+            <button type="button" class="btn" id="btnApplyConflict" onclick="applyGradeConflict()">Apply to draft</button>
+            <button type="button" class="btn" id="btnDiscardConflict" onclick="discardConflictingEdits()">Discard my draft</button>
+            <form method="dialog"><button class="btn" type="submit">Close</button></form>
+        </div>
+    </dialog>
     <script>
         if (location.protocol === 'https:') document.documentElement.classList.add('remote-grading');
         const assignment = new URLSearchParams(location.search).get('assignment');
@@ -432,6 +449,7 @@
             currentIndex: 0,
             sessionEdits: Object.create(null),
             drafts: new Map(),
+            recordConflicts: new Set(),
             reviewFilter: 'all',
             questionFocus: '',
             questionNotes: Object.create(null),
@@ -578,6 +596,7 @@
                 controls.className = 'q-controls';
                 const max = document.createElement('button');
                 max.className = 'max-btn';
+                max.id = 'max_' + q;
                 max.textContent = 'Max';
                 max.setAttribute('aria-label', 'Give full marks for ' + q);
                 max.onclick = () => setMax(q, maxG);
@@ -666,7 +685,7 @@
                 } else {
                     input.value = "";
                 }
-                input.disabled = (!student.has_pdf || notSub) || !!store[q];
+                setScoreAvailability(q, student.has_pdf && !notSub && !store[q]);
             });
             el('txtComments').disabled = !!store.desc;
         }
@@ -675,12 +694,13 @@
             state.loading = value;
             el('btnSubmit').disabled = value || !!state.saving;
             el('btnSubmitNext').disabled = value || !!state.saving;
+            if (value) el('btnReviewConflict').hidden = true;
             for (const id of ['formArea', 'questionFocus', 'cbNotSubmitted', 'txtComments', 'txtQuestionNote', 'btnUploadPdf', 'btnChoosePdf', 'btnGradeHistory', 'btnFlag']) {
                 el(id).inert = value;
             }
         }
 
-        async function loadStudent(idx, focusQuestion = false) {
+        async function loadStudent(idx, focusQuestion = false, restoreDraft = true) {
             const loadId = ++state.loadId;
             const cachedPDF = state.preloadedPDF;
             state.preloadedPDF = null;
@@ -720,13 +740,18 @@
                 }
                 if (!draft || !student.revision) student.revision = data.revision;
                 if (!draft) {
+                    student.savedRecord = data;
+                    student.reviewedDocument = '';
+                    state.recordConflicts.delete(student.id);
                     student.is_submitted = data.is_submitted;
                     student.not_submitted = data.not_submitted;
                     student.fully_graded = data.fully_graded;
                     student.flagged = data.flagged;
+                } else if (student.revision !== data.revision) {
+                    state.recordConflicts.add(student.id);
                 }
                 el('btnGradeHistory').hidden = !data.history_available;
-                const recovered = readDraft(student, data, draft);
+                const recovered = readDraft(student, data, draft, restoreDraft);
                 const edit = draft || recovered;
                 const questionNotes = { ...data.question_notes, ...edit?.question_notes };
                 applyGradesToForm(student, edit ? edit.grades : data.grades, edit ? edit.comments : data.description,
@@ -979,9 +1004,9 @@
             event.target.value = '';
         }
 
-        function readDraft(student, data, local) {
+        function readDraft(student, data, local, restoreDraft) {
             el('draftRecovery').hidden = true;
-            if (location.protocol === 'https:' || !data.draft_base) return null;
+            if (location.protocol === 'https:' || !data.draft_base || !restoreDraft && data.draft) return null;
             let info = state.drafts.get(student.id);
             if (!info || !local && !info.pending) {
                 info = { id: data.draft?.id || '', base: data.draft_base };
@@ -1008,7 +1033,7 @@
 
         function queueDraft(student) {
             const info = state.drafts.get(student.id);
-            if (!info || info.compare) return;
+            if (!info || info.compare || state.recordConflicts.has(student.id)) return;
             info.pending = state.sessionEdits[student.id];
             clearTimeout(info.timer);
             info.timer = setTimeout(() => flushDraft(student), 350);
@@ -1037,7 +1062,7 @@
 
         function flushDraft(student, keepalive = false) {
             const info = state.drafts.get(student.id);
-            if (!info?.pending || info.compare) return;
+            if (!info?.pending || info.compare || state.recordConflicts.has(student.id)) return;
             clearTimeout(info.timer);
             const edit = info.pending;
             info.pending = null;
@@ -1112,6 +1137,10 @@
                 question_notes: { ...state.questionNotes },
                 not_submitted: isChecked('cbNotSubmitted'),
             };
+            const store = storeFor(student.id);
+            for (const q of state.appData.questions) {
+                setScoreAvailability(q, student.has_pdf && !isChecked('cbNotSubmitted') && !store[q]);
+            }
             queueDraft(student);
             updateDropdown();
             updateStatusLabel(total);
@@ -1134,6 +1163,7 @@
         }
 
         function updateStatusLabel(totalCalc = null) {
+            el('btnReviewConflict').hidden = !state.recordConflicts.has(currentStudent().id);
             const st = statusLabelState();
             setText('lblStatus', st.text);
             el('lblStatus').className = st.cls;
@@ -1151,9 +1181,198 @@
             }
         }
 
+        function gradeReview(questions, base, draft, saved) {
+            const result = {
+                grades: Object.assign(Object.create(null), saved.grades),
+                comments: saved.description,
+                not_submitted: saved.not_submitted,
+                question_notes: Object.assign(Object.create(null), saved.question_notes),
+            };
+            const rows = [];
+            function compare(label, original, yours, latest, apply) {
+                if (yours === original && latest === original) return;
+                const changedHere = yours !== original;
+                const disputed = changedHere && latest !== original && yours !== latest;
+                if (changedHere && !disputed) apply(yours);
+                rows.push({ label, yours, latest, disputed, apply });
+            }
+            if (base.not_submitted !== draft.not_submitted || base.not_submitted !== saved.not_submitted) {
+                // Absence clears scores. Review both together when any version changes that status.
+                const scoreSet = record => JSON.stringify([record.not_submitted,
+                    ...questions.map(q => record.not_submitted ? '' : record.grades[q] ?? '')]);
+                compare('Submission status and scores', scoreSet(base), scoreSet(draft), scoreSet(saved), value => {
+                    const [absent, ...scores] = JSON.parse(value);
+                    result.not_submitted = absent;
+                    questions.forEach((q, i) => { result.grades[q] = scores[i]; });
+                });
+                if (rows.length) {
+                    rows[0].display = value => {
+                        const [absent, ...scores] = JSON.parse(value);
+                        return absent ? 'Did not submit' : questions.map((q, i) => q + ': ' + (scores[i] === '' ? 'Blank' : scores[i])).join('\n');
+                    };
+                }
+            } else {
+                for (const q of questions) {
+                    compare(q + ' grade', base.grades[q] ?? '', draft.grades[q] ?? '', saved.grades[q] ?? '',
+                        value => { result.grades[q] = value; });
+                }
+            }
+            for (const q of questions) {
+                const before = base.question_notes?.[q] ?? '';
+                compare(q + ' note', before, draft.question_notes?.[q] ?? before, saved.question_notes?.[q] ?? '',
+                    value => { result.question_notes[q] = value; });
+            }
+            compare('General note', base.description, draft.comments, saved.description,
+                value => { result.comments = value; });
+            return { result, rows };
+        }
+
+        let gradeConflict = null;
+        async function openGradeConflict() {
+            if (state.loading || state.saving) return;
+            const student = currentStudent();
+            if (!state.recordConflicts.has(student.id) || !student.savedRecord) return;
+            const button = el('btnReviewConflict');
+            if (button.disabled) return;
+            button.disabled = true;
+            const openedOn = state.loadId;
+            try {
+                await state.drafts.get(student.id)?.writing;
+                const latest = await fetchStudentData(student);
+                if (state.loadId !== openedOn) return;
+                const draft = state.sessionEdits[student.id];
+                if (!draft) return;
+                const container = el('conflictRows');
+                container.replaceChildren();
+                gradeConflict = { student, draft, latest, openedOn };
+                const sameDocument = latest.document_revision === student.savedRecord.document_revision;
+                el('btnApplyConflict').hidden = !sameDocument;
+                if (!sameDocument) {
+                    setText('conflictStatus', 'The linked PDF changed. Your draft is still open. Check the linked file before continuing.');
+                    el('gradeConflict').showModal();
+                    return;
+                }
+                const review = gradeReview(state.appData.questions, student.savedRecord, draft, latest);
+                gradeConflict.review = review;
+                setText('conflictStatus', 'Changes made in only one tab are kept. Choose a value where both tabs edited the same field. Apply updates your draft so you can review it before submitting.');
+                for (const row of review.rows) {
+                    const item = document.createElement('section');
+                    item.className = 'conflict-row';
+                    const title = document.createElement('strong');
+                    title.textContent = row.label;
+                    const values = document.createElement('div');
+                    values.className = 'conflict-values';
+                    for (const [label, value] of [['Saved', row.latest], ['Your draft', row.yours]]) {
+                        const column = document.createElement('div');
+                        const heading = document.createElement('small');
+                        heading.textContent = label;
+                        const text = document.createElement('pre');
+                        text.dir = 'auto';
+                        text.textContent = row.display ? row.display(value) : value === '' ? 'Blank' : String(value);
+                        column.append(heading, text);
+                        values.append(column);
+                    }
+                    item.append(title, values);
+                    if (row.disputed) {
+                        row.choice = document.createElement('select');
+                        row.choice.required = true;
+                        row.choice.setAttribute('aria-label', 'Choose value for ' + row.label);
+                        row.choice.add(new Option('Choose a value', ''));
+                        row.choice.add(new Option('Use saved value', 'saved'));
+                        row.choice.add(new Option('Use my draft value', 'draft'));
+                        item.append(row.choice);
+                    }
+                    container.append(item);
+                }
+                el('gradeConflict').showModal();
+            } catch {
+                if (state.loadId === openedOn) setText('saveMessage', 'Could not load the saved record. Retry Review changes.');
+            } finally {
+                button.disabled = false;
+            }
+        }
+
+        function applyGradeConflict() {
+            const pending = gradeConflict;
+            if (!pending?.review || state.loadId !== pending.openedOn || state.sessionEdits[pending.student.id] !== pending.draft) return;
+            const { student, latest, review } = pending;
+            for (const row of review.rows) {
+                if (row.disputed && !row.choice.reportValidity()) return;
+            }
+            for (const row of review.rows) {
+                if (row.choice?.value === 'draft') row.apply(row.yours);
+            }
+
+            const info = state.drafts.get(student.id);
+            clearTimeout(info?.timer);
+            const ownsDraft = !latest.draft || latest.draft.id === info?.id && !info?.compare;
+            if (info && ownsDraft) {
+                info.id = latest.draft?.id || '';
+                info.base = latest.draft_base;
+                info.pending = null;
+                info.compare = null;
+            } else {
+                state.drafts.delete(student.id);
+            }
+            student.revision = latest.revision;
+            student.savedRecord = latest;
+            student.reviewedDocument = latest.document_revision;
+            student.is_submitted = latest.is_submitted;
+            student.not_submitted = latest.not_submitted;
+            student.fully_graded = latest.fully_graded;
+            student.flagged = latest.flagged;
+            state.recordConflicts.delete(student.id);
+            const { grades, comments, not_submitted, question_notes } = review.result;
+            state.sessionEdits[student.id] = review.result;
+            el('draftRecovery').hidden = true;
+            applyGradesToForm(student, grades, comments, not_submitted, question_notes);
+            updateDropdown();
+            updateFlagButton();
+            updatePdfVisibility();
+            updateStatusLabel();
+            setText('saveMessage', ownsDraft ? 'Reviewed draft ready. Submit to save.' : 'Another tab has a stored draft. Your reviewed changes are in this tab until you submit.');
+            queueDraft(student);
+            gradeConflict = null;
+            el('gradeConflict').close();
+        }
+
+        async function discardConflictingEdits() {
+            const pending = gradeConflict;
+            const button = el('btnDiscardConflict');
+            if (!pending || button.disabled || state.loadId !== pending.openedOn ||
+                !confirm('Discard your changes in this tab and reload saved grades?')) return;
+            button.disabled = true;
+            el('btnApplyConflict').disabled = true;
+            const { student, draft, latest } = pending;
+            try {
+                const info = state.drafts.get(student.id);
+                clearTimeout(info?.timer);
+                if (latest.draft && latest.draft.id === info?.id && !info.compare) {
+                    await writeDraft(student, info, { discard: true }, false, latest.revision);
+                }
+                if (state.loadId !== pending.openedOn || state.sessionEdits[student.id] !== draft) return;
+                delete state.sessionEdits[student.id];
+                state.drafts.delete(student.id);
+                state.recordConflicts.delete(student.id);
+                gradeConflict = null;
+                el('gradeConflict').close();
+                await loadStudent(state.currentIndex, false, false);
+                if (!state.loading) setText('saveMessage', 'Reloaded saved grades.');
+            } catch {
+                setText('conflictStatus', 'The record changed again or the draft could not be removed. Close and review the latest version.');
+            } finally {
+                button.disabled = false;
+                el('btnApplyConflict').disabled = false;
+            }
+        }
+
         async function submitGrade(advance = false) {
             if (state.saving || state.loading) return;
             const student = currentStudent();
+            if (state.recordConflicts.has(student.id)) {
+                openGradeConflict();
+                return;
+            }
             for (const q of state.appData.questions) {
                 const input = el('q_' + q);
                 if (input.validity && !input.validity.valid) {
@@ -1173,14 +1392,23 @@
                 const res = await fetch(`${api}/student/${encodeURIComponent(student.id)}/submit`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'If-Match': student.revision },
-                    body: JSON.stringify(payload),
+                    body: JSON.stringify({ ...payload, document_revision: student.reviewedDocument || undefined }),
                 });
                 const data = await res.json();
                 if (!res.ok || data.status !== 'success') {
-                    setText('saveMessage', data.error || 'Save failed. Please retry.');
+                    if (data.code === 'record_changed' || data.code === 'document_changed') state.recordConflicts.add(student.id);
+                    if (startedOn === state.loadId) {
+                        setText('saveMessage', data.error || 'Save failed. Please retry.');
+                        el('btnReviewConflict').hidden = !state.recordConflicts.has(student.id);
+                    }
                     return;
                 }
                 student.revision = res.headers.get('ETag');
+                student.savedRecord = {
+                    ...student.savedRecord, grades: payload.grades, description: payload.comments,
+                    question_notes: payload.question_notes, not_submitted: payload.not_submitted,
+                };
+                student.reviewedDocument = '';
                 state.appData.stats = data.stats;
                 student.is_submitted = true;
                 student.not_submitted = payload.not_submitted;
@@ -1224,10 +1452,15 @@
             inputChanged();
         }
 
+        function setScoreAvailability(question, available) {
+            el('q_' + question).disabled = !available;
+            el('max_' + question).disabled = !available;
+        }
+
         function setLockUI(q, locked) {
             storeFor(currentStudent().id)[q] = locked;
             el(`lock_${q}`).innerText = locked ? "🔒" : "🔓";
-            el(`q_${q}`).disabled = locked || !currentStudent().has_pdf || isChecked('cbNotSubmitted');
+            setScoreAvailability(q, !locked && currentStudent().has_pdf && !isChecked('cbNotSubmitted'));
         }
         function toggleLock(q) {
             setLockUI(q, !storeFor(currentStudent().id)[q]);
@@ -1261,8 +1494,9 @@
         }
 
         function setMax(q, maxG) {
-            if (storeFor(currentStudent().id)[q]) return;
-            el(`q_${q}`).value = maxG;
+            const input = el('q_' + q);
+            if (state.loading || input.disabled) return;
+            input.value = maxG;
             inputChanged();
         }
 
@@ -1504,11 +1738,12 @@
         }
         function focusedQuestion() {
             const a = document.activeElement;
-            if (a && a.id && a.id.startsWith('q_')) return a.id.slice(2);
+            if (a?.id?.startsWith('q_')) return a.id.slice(2);
+            if (a?.id?.startsWith('lock_')) return a.id.slice(5);
             return null;
         }
         function moveField(dir) {
-            const inputs = qInputs();
+            const inputs = qInputs().filter(input => !input.disabled);
             let idx = inputs.indexOf(document.activeElement);
             idx = idx === -1 ? 0 : Math.max(0, Math.min(inputs.length - 1, idx + dir));
             const t = inputs[idx];
@@ -1522,45 +1757,62 @@
         }
         function lockFocused() {
             const q = focusedQuestion();
-            if (q) toggleLock(q);
+            if (!q) return;
+            toggleLock(q);
+            const input = el('q_' + q);
+            (input.disabled ? el('lock_' + q) : input).focus();
         }
         function toggleHelp() { el('helpOverlay').classList.toggle('open'); }
 
         document.addEventListener('keydown', e => {
-            const a = document.activeElement;
-            const typing = a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT');
+            const active = document.activeElement;
+            if (e.defaultPrevented || e.isComposing || active?.closest?.('dialog[open]')) return;
+            const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(active?.tagName) || active?.isContentEditable;
+            const gradeInput = !!active?.classList.contains('q-input');
+            const altOnly = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
 
             if (e.key === 'Escape') {
-                if (typing) a.blur();
+                if (typing) active.blur();
                 el('helpOverlay').classList.remove('open');
                 return;
             }
-
-            if (e.isComposing) return;
-            if (e.ctrlKey && e.key === 'Enter') {
+            if (e.ctrlKey && !e.altKey && !e.metaKey && e.key === 'Enter') {
                 e.preventDefault();
                 if (!e.repeat) submitGrade(e.shiftKey);
                 return;
             }
-            if (typing && a.classList.contains('q-input')) {
-                if (e.key === 'Enter') { e.preventDefault(); moveField(e.shiftKey ? -1 : 1); return; }
-                if (e.key === 'ArrowDown') { e.preventDefault(); moveField(1); return; }
-                if (e.key === 'ArrowUp') { e.preventDefault(); moveField(-1); return; }
+            if (state.loading) return;
+
+            if (altOnly && focusedQuestion() && (e.code === 'KeyM' || e.code === 'KeyL')) {
+                e.preventDefault();
+                if (!e.repeat) {
+                    if (e.code === 'KeyM') maxFocused();
+                    else lockFocused();
+                }
+                return;
+            }
+            if (typing && !gradeInput) return;
+            if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.code === 'KeyL') {
+                e.preventDefault();
+                if (!e.repeat) toggleLockAll();
+                return;
             }
 
-            if (typing) return;
+            if (!e.altKey && !e.ctrlKey && !e.metaKey) {
+                if (gradeInput) {
+                    if (e.key === 'Enter') { e.preventDefault(); moveField(e.shiftKey ? -1 : 1); return; }
+                    if (e.key === 'ArrowDown') { e.preventDefault(); moveField(1); return; }
+                    if (e.key === 'ArrowUp') { e.preventDefault(); moveField(-1); return; }
+                }
+                if (e.key === 'PageDown') { e.preventDefault(); goNext(); return; }
+                if (e.key === 'PageUp') { e.preventDefault(); goPrev(); return; }
+            }
+            if (typing || e.ctrlKey || e.metaKey) return;
 
-            if (e.ctrlKey && e.shiftKey && e.code === 'KeyL') { e.preventDefault(); toggleLockAll(); return; }
-
-            if (e.key === 'PageDown') { e.preventDefault(); goNext(); return; }
-            if (e.key === 'PageUp') { e.preventDefault(); goPrev(); return; }
-
-            if (e.altKey) {
+            if (altOnly && !e.repeat) {
                 switch (e.code) {
                     case 'KeyC': e.preventDefault(); clearInputs(); return;
                     case 'KeyX': e.preventDefault(); el('cbNotSubmitted').click(); return;
-                    case 'KeyM': e.preventDefault(); maxFocused(); return;
-                    case 'KeyL': e.preventDefault(); lockFocused(); return;
                     case 'KeyB': e.preventDefault(); toggleSidebar(); return;
                     case 'KeyP': e.preventDefault(); togglePDF(); return;
                     case 'KeyS': e.preventDefault(); toggleStats(); return;
@@ -1568,11 +1820,12 @@
                     case 'KeyH': e.preventDefault(); toggleTopBar(); return;
                 }
             }
-
-            switch (e.key) {
-                case '/': e.preventDefault(); toggleSearch(); break;
-                case '?': e.preventDefault(); toggleHelp(); break;
-                case 'f': case 'F': toggleFlag(); break;
+            if (!e.altKey && !e.repeat) {
+                switch (e.key) {
+                    case '/': e.preventDefault(); toggleSearch(); break;
+                    case '?': e.preventDefault(); toggleHelp(); break;
+                    case 'f': case 'F': toggleFlag(); break;
+                }
             }
         });
 

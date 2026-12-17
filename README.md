@@ -356,6 +356,15 @@ has one numbered worksheet per question, in rubric order. Each worksheet
 lists every student with their name, ID, score, and saved question note.
 The general student note stays in the **Description** column on **Sheet1**.
 
+## Reviewing concurrent changes
+
+When another tab saves the same student, Grader preserves your edits and
+offers **Review changes**. The comparison combines independent edits to
+scores and notes. Choose the saved or draft value for each field edited in
+both tabs, then apply the result to your draft. Submit the reviewed draft
+to save it. If the PDF changed, the review offers to reload the saved record
+after you discard your edits in the current tab.
+
 ## Grade history
 
 Open **Grade history** on a migrated assignment to see who changed a grade
