@@ -17,24 +17,26 @@ import (
 
 	"grader/internal/manager"
 	"grader/internal/models"
+	"grader/internal/sheets"
 
 	"github.com/gin-gonic/gin"
 )
 
 type Server struct {
-	router   *gin.Engine
-	sessions map[string]*gradingSession
-	staticFS embed.FS
+	router    *gin.Engine
+	sessions  map[string]*gradingSession
+	staticFS  embed.FS
+	mu        sync.Mutex
+	sheetSync *sheets.Sync
 }
 
 func NewServer(staticFS embed.FS) *Server {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.Default()
 	s := &Server{router: r, staticFS: staticFS, sessions: make(map[string]*gradingSession)}
-	var mu sync.Mutex
 	r.Use(func(c *gin.Context) {
-		mu.Lock()
-		defer mu.Unlock()
+		s.mu.Lock()
+		defer s.mu.Unlock()
 		c.Next()
 	})
 	s.setupRoutes()
@@ -65,13 +67,15 @@ func (s *Server) setupRoutes() {
 	s.router.POST("/api/assignment/:name/rename", s.handleRenameAssignment)
 
 	grading := s.router.Group("/api/v1/assignments/:assignment")
+	grading.GET("/sheets", s.handleSheetStatus)
+	grading.POST("/sheets", s.handleSheetSettings)
 	grading.GET("/init", s.scoped((*gradingSession).handleInit))
 	grading.GET("/student/:id", s.scoped((*gradingSession).handleGetStudent))
 	grading.POST("/student/:id/draft", s.scoped((*gradingSession).handleDraft))
 	grading.GET("/student/:id/history", s.scoped((*gradingSession).handleHistory))
-	grading.POST("/student/:id/history", s.scoped((*gradingSession).handleHistoryAction))
-	grading.POST("/student/:id/submit", s.scoped((*gradingSession).handleSubmit))
-	grading.POST("/student/:id/flag", s.scoped((*gradingSession).handleFlag))
+	grading.POST("/student/:id/history", s.afterSheetWrite(s.scoped((*gradingSession).handleHistoryAction)))
+	grading.POST("/student/:id/submit", s.afterSheetWrite(s.scoped((*gradingSession).handleSubmit)))
+	grading.POST("/student/:id/flag", s.afterSheetWrite(s.scoped((*gradingSession).handleFlag)))
 	grading.POST("/student/:id/upload", s.scoped((*gradingSession).handleUpload))
 	grading.GET("/student/:id/documents", s.scoped((*gradingSession).handleDocumentOptions))
 	grading.GET("/student/:id/document-preview", s.scoped((*gradingSession).handleDocumentPreview))

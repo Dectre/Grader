@@ -245,6 +245,11 @@
     .conflict-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
     .conflict-values pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: .25rem 0; }
     .conflict-row select { max-width: 100%; }
+    #sheetSettings { width: min(94vw, 540px); }
+    #sheetSettings form { display: grid; gap: .75rem; }
+    #sheetSettings input[type="text"] { width: 100%; padding: 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--input-bg); color: var(--text-main); }
+    #sheetSettings a { color: var(--blue); }
+    #sheetAccount { overflow-wrap: anywhere; }
     #draftComparison { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
 </style>
 </head>
@@ -261,6 +266,7 @@
         </div>
         <div class="top-actions">
             <button type="button" class="btn host-only" onclick="window.open(api + '/download/grades','_blank')">Excel</button>
+            <button type="button" class="btn host-only" onclick="openSheetSettings()">Google Sheets</button>
             <button type="button" class="btn host-only" onclick="window.open(api + '/download/pdf_view','_blank')" aria-label="Print / Save as PDF">Print</button>
             <button type="button" class="btn" onclick="togglePDF()" aria-label="Show or hide PDF">PDF</button>
             <button type="button" class="btn" onclick="toggleStats()">Stats</button>
@@ -439,6 +445,25 @@
             <form method="dialog"><button class="btn" type="submit">Close</button></form>
         </div>
     </dialog>
+    <dialog id="sheetSettings" class="document-dialog" aria-labelledby="sheetTitle">
+        <h2 id="sheetTitle">Google Sheets sync</h2>
+        <p id="sheetStatus" role="status" aria-live="polite"></p>
+        <p id="sheetError" role="alert" hidden></p>
+        <p id="sheetAccount" hidden></p>
+        <p><a id="openCloudSheet" target="_blank" rel="noopener noreferrer" hidden>Open spreadsheet</a></p>
+        <form id="sheetConnect" onsubmit="changeSheetSync(event, 'connect')">
+            <label for="sheetDestination">Spreadsheet link or ID</label>
+            <input id="sheetDestination" type="text" autocomplete="off" maxlength="512" required>
+            <label><input id="sheetConfirm" type="checkbox" required> Send saved names, IDs, grades and notes to a Grader tab in this spreadsheet.</label>
+            <div class="btn-row">
+                <button class="btn btn-submit" type="submit" id="sheetAttach">Connect</button>
+                <button type="button" class="btn" id="sheetNow" onclick="changeSheetSync(event, 'sync')" disabled>Sync now</button>
+                <button type="button" class="btn" id="sheetPause" onclick="changeSheetSync(event, 'pause')" disabled>Pause</button>
+            </div>
+            <a href="https://github.com/Dectre/Grader/blob/main/docs/GOOGLE-SHEETS.md" target="_blank" rel="noopener noreferrer">Setup instructions</a>
+        </form>
+        <form method="dialog" style="margin-top: 12px"><button type="submit" class="btn">Close</button></form>
+    </dialog>
     <script>
         if (location.protocol === 'https:') document.documentElement.classList.add('remote-grading');
         const assignment = new URLSearchParams(location.search).get('assignment');
@@ -470,6 +495,91 @@
 
         const currentStudent = () => state.appData.students[state.currentIndex];
         const hasSessionEdit = id => !!state.sessionEdits[id];
+
+        let sheetTimer, sheetChanging = false, sheetDialogSession = 0;
+        el('sheetSettings')?.addEventListener('close', () => {
+            clearInterval(sheetTimer);
+            sheetDialogSession++;
+        });
+
+        function showSheetStatus(status, fill = false) {
+            const descriptions = {
+                off: 'Sync is off.',
+                paused: 'Sync is paused.',
+                pending: 'Saved grades are waiting to sync.',
+                syncing: 'Sending saved grades?',
+                retry: 'Update pending.',
+                synced: 'Saved grades are up to date.',
+            };
+            const last = status.last_sync ? ' Last sync: ' + new Date(status.last_sync).toLocaleString() : '';
+            const message = descriptions[status.state] + (status.message ? ' ' + status.message : '') + last;
+            if (el('sheetStatus').innerText !== message) setText('sheetStatus', message);
+            const share = el('sheetAccount');
+            share.hidden = !status.account;
+            share.textContent = status.account ? 'Share this spreadsheet with ' + status.account + ' as Editor.' : '';
+            const link = el('openCloudSheet');
+            link.hidden = !status.url;
+            if (status.url) link.href = status.url;
+            else link.removeAttribute('href');
+            if (fill) setVal('sheetDestination', status.url || '');
+            for (const id of ['sheetDestination', 'sheetConfirm', 'sheetAttach']) el(id).disabled = sheetChanging || !status.available;
+            el('sheetNow').disabled = sheetChanging || !status.enabled || !status.available;
+            el('sheetPause').disabled = sheetChanging || !status.enabled;
+        }
+
+        async function refreshSheetStatus(fill = false) {
+            if (sheetChanging) return;
+            const session = sheetDialogSession;
+            try {
+                const response = await fetch(api + '/sheets');
+                const status = await response.json();
+                if (session !== sheetDialogSession || sheetChanging) return;
+                if (response.ok) showSheetStatus(status, fill);
+                else setText('sheetStatus', status.error);
+            } catch {
+                if (session === sheetDialogSession) setText('sheetStatus', 'Could not read the sync status.');
+            }
+        }
+
+        function openSheetSettings() {
+            if (el('sheetSettings').open) return;
+            sheetDialogSession++;
+            setChecked('sheetConfirm', false);
+            el('sheetError').hidden = true;
+            setText('sheetStatus', 'Loading?');
+            for (const id of ['sheetAttach', 'sheetNow', 'sheetPause']) el(id).disabled = true;
+            el('sheetSettings').showModal();
+            refreshSheetStatus(true);
+            sheetTimer = setInterval(refreshSheetStatus, 2500);
+        }
+
+        async function changeSheetSync(event, action) {
+            event.preventDefault();
+            if (sheetChanging) return;
+            sheetChanging = true;
+            el('sheetError').hidden = true;
+            const session = ++sheetDialogSession;
+            try {
+                const response = await fetch(api + '/sheets', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action, spreadsheet: getVal('sheetDestination'), confirm: isChecked('sheetConfirm') }),
+                });
+                const status = await response.json();
+                if (session !== sheetDialogSession) return;
+                if (!response.ok) throw new Error(status.error);
+                sheetChanging = false;
+                setChecked('sheetConfirm', false);
+                showSheetStatus(status, action === 'connect');
+            } catch (error) {
+                if (session === sheetDialogSession) {
+                    setText('sheetError', error.message || 'Could not update sync settings.');
+                    el('sheetError').hidden = false;
+                }
+            } finally {
+                sheetChanging = false;
+            }
+        }
 
         function gradeIsFilled(v) {
             return v !== "" && v !== undefined && v !== null && !isNaN(parseFloat(v));

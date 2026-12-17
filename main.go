@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"flag"
@@ -72,12 +73,13 @@ func run() error {
 	lanKey := flag.String("lan-key", "", "path to the LAN TLS private key")
 	sqliteAction := flag.String("sqlite", "", "assignment storage migration: preview, apply or rollback")
 	assignment := flag.String("assignment", "", "assignment name or ID for -sqlite")
+	sheetsKey := flag.String("sheets-key", "", "Google service account JSON key for optional Sheets sync")
 	graderName := flag.String("grader-name", "Local host", "editor label for local grade history")
 	flag.Parse()
 	if *lanAddress != "" && (*lanCert == "" || *lanKey == "") {
 		return fmt.Errorf("LAN requires -lan-cert and -lan-key")
 	}
-	for _, p := range []*string{lanCert, lanKey} {
+	for _, p := range []*string{lanCert, lanKey, sheetsKey} {
 		if *p != "" {
 			resolved, err := filepath.Abs(*p)
 			if err != nil {
@@ -120,6 +122,9 @@ func run() error {
 	host := ln.Addr().String()
 	addr := "http://" + host
 	grader := api.NewServer(staticFS)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	grader.StartSheets(ctx, *sheetsKey)
 	var lan *lanAccess
 	if *lanAddress != "" {
 		lan, err = startLAN(*lanAddress, *lanHost, *lanCert, *lanKey, grader)

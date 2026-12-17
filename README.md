@@ -365,6 +365,11 @@ both tabs, then apply the result to your draft. Submit the reviewed draft
 to save it. If the PDF changed, the review offers to reload the saved record
 after you discard your edits in the current tab.
 
+## Google Sheets
+
+Connect an assignment from **Google Sheets** to mirror saved grades and notes.
+Grader saves locally and retries after a connection loss. See the [setup guide](docs/GOOGLE-SHEETS.md).
+
 ## Grade history
 
 Open **Grade history** on a migrated assignment to see who changed a grade

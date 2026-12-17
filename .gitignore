@@ -60,4 +60,5 @@ grades.xlsx
 *.bak
 *.pdf
 *.zip
+google-sheets-sync.json
 GRADER-STATE.md
