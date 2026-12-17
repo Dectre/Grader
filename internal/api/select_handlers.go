@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -57,6 +58,10 @@ func (s *Server) handleCreateAssignment(c *gin.Context) {
 
 func resolve(c *gin.Context, id string) (manager.Assignment, bool) {
 	item, err := manager.ResolveAssignment(id)
+	if errors.Is(err, manager.ErrAssignmentFolderMissing) {
+		c.JSON(404, gin.H{"error": "Assignment folder is missing. Restore it to the data directory before grading."})
+		return item, false
+	}
 	if err != nil {
 		c.JSON(404, gin.H{"error": "Assignment unavailable"})
 		return item, false

@@ -67,3 +67,81 @@ func TestRejectInvalidNamesAndDamagedRegistry(t *testing.T) {
 		}
 	}
 }
+
+func TestInterruptedRegistryUpgrade(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll("Assignments/HW9/Data", 0700); err != nil {
+		t.Fatal(err)
+	}
+	const original = `{"assignments":[{"name":"HW9","type":"pdf"}]}`
+	writeFixture(t, registryPath(), original)
+	writeFixture(t, registryPath()+".legacy", original)
+	writeFixture(t, registryPath()+".bak", original)
+	items, err := GetAssignments()
+	if err != nil || len(items) != 1 || items[0].ID == "" || items[0].Folder != "HW9" {
+		t.Fatal("upgrade could not resume", items, err)
+	}
+	recovered, err := GetAssignments()
+	if err != nil || len(recovered) != 1 || recovered[0].ID != items[0].ID {
+		t.Fatal("upgraded ID changed across reopen", recovered, err)
+	}
+	if got := string(readFixture(t, registryPath()+".legacy")); got != original {
+		t.Fatal("original backup changed")
+	}
+}
+
+func TestRegistryBackupRequiresRecoveryWhenPrimaryIsMissing(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll("Assignments/HW9/Data", 0700); err != nil {
+		t.Fatal(err)
+	}
+	const backup = `{"assignments":[{"name":"HW9"}]}`
+	writeFixture(t, registryPath()+".legacy", backup)
+	if _, err := GetAssignments(); err == nil {
+		t.Fatal("new registry created despite an existing recovery backup")
+	}
+	if _, err := os.Stat(registryPath()); !os.IsNotExist(err) {
+		t.Fatal("missing registry was replaced", err)
+	}
+}
+
+func TestAssignmentWithMissingFolderDoesNotResolve(t *testing.T) {
+	t.Chdir(t.TempDir())
+	item, err := CreateAssignment("HW9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(item.Path(), "Assignments/Moved"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveAssignment(item.ID); err == nil {
+		t.Fatal("missing folder accepted as a grading destination")
+	}
+	if _, err := os.Stat(item.Path()); !os.IsNotExist(err) {
+		t.Fatal("original folder recreated", err)
+	}
+}
+
+func TestConflictingRegistryBackupsArePreserved(t *testing.T) {
+	for _, suffix := range []string{".legacy", ".bak"} {
+		t.Run(suffix, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if err := os.MkdirAll("Assignments/HW9/Data", 0700); err != nil {
+				t.Fatal(err)
+			}
+			const original = `{"assignments":[{"name":"HW9"}]}`
+			const backup = `{"assignments":[{"name":"HW8"}]}`
+			writeFixture(t, registryPath(), original)
+			writeFixture(t, registryPath()+suffix, backup)
+			if _, err := GetAssignments(); err == nil {
+				t.Fatal("upgrade accepted the conflicting backup")
+			}
+			if got := string(readFixture(t, registryPath())); got != original {
+				t.Fatal("original registry changed")
+			}
+			if got := string(readFixture(t, registryPath()+suffix)); got != backup {
+				t.Fatal("conflicting backup changed")
+			}
+		})
+	}
+}
