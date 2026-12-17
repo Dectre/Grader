@@ -22,6 +22,7 @@ function grader(fetch) {
         updateStatusLabel = updateDropdown = renderStats = () => {};
         goNext = () => { state.currentIndex++; };
         globalThis.model = state;
+        globalThis.reviewGrades = gradeReview;
         globalThis.simulateLoads = async () => {
             renderStudentInfo = refreshLockUI = updateFlagButton = updatePdfVisibility = () => {};
             applyGradesToForm = (student, grades, desc) => { state.form = [student.id, desc]; };
@@ -70,4 +71,33 @@ test('late student response cannot replace the next form', async () => {
     await app.simulateLoads();
     assert.equal(app.model.form.join(' '), '0001 B');
     assert.equal(app.model.appData.students[1].flagged, true);
+});
+
+test('conflict review merges disjoint grades and requires a choice for overlapping notes', () => {
+    const { reviewGrades } = grader();
+    const base = { grades: { Q1: 0, Q2: 2 }, description: 'Original', not_submitted: false, question_notes: { Q2: 'original' } };
+    const draft = { grades: { Q1: 5, Q2: 2 }, comments: 'Original', not_submitted: false, question_notes: { Q2: '' } };
+    const latest = { grades: { Q1: 0, Q2: 8 }, description: 'New general note', not_submitted: false, question_notes: { Q2: 'revised' } };
+    const review = reviewGrades(['Q1', 'Q2'], base, draft, latest);
+    assert.deepEqual({ ...review.result.grades }, { Q1: 5, Q2: 8 });
+    assert.equal(review.result.comments, 'New general note');
+    const overlap = review.rows.find(row => row.disputed);
+    assert.equal(overlap.label, 'Q2 note');
+    assert.equal(review.result.question_notes.Q2, 'revised');
+    overlap.apply(overlap.yours);
+    assert.equal(review.result.question_notes.Q2, '');
+});
+
+test('absence which would erase saved scores requires a grouped choice', () => {
+    const { reviewGrades } = grader();
+    const base = { grades: { Q1: '' }, description: '', not_submitted: false };
+    const draft = { grades: { Q1: '' }, comments: '', not_submitted: true };
+    const latest = { grades: { Q1: 0 }, description: '', not_submitted: false };
+    const review = reviewGrades(['Q1'], base, draft, latest);
+    const overlap = review.rows.find(row => row.disputed);
+    assert.equal(overlap.label, 'Submission status and scores');
+    assert.equal(review.result.grades.Q1, 0);
+    overlap.apply(overlap.yours);
+    assert.equal(review.result.not_submitted, true);
+    assert.equal(review.result.grades.Q1, '');
 });

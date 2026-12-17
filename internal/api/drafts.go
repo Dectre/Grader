@@ -16,12 +16,29 @@ import (
 	"grader/internal/models"
 )
 
-func (s *gradingSession) draftBase(student *models.Student) string {
-	var size, modified int64
-	if stat, err := os.Stat(student.PDFPath); err == nil {
-		size, modified = stat.Size(), stat.ModTime().UnixNano()
+type documentSnapshot struct {
+	PDF            string
+	Size, Modified int64
+	Link           manager.DocumentChoice
+}
+
+func (s *gradingSession) documentSnapshot(student *models.Student) documentSnapshot {
+	snapshot := documentSnapshot{PDF: filepath.Base(student.PDFPath)}
+	if info, err := os.Stat(student.PDFPath); err == nil {
+		snapshot.Size, snapshot.Modified = info.Size(), info.ModTime().UnixNano()
 	}
-	link, _ := s.dm.DocumentChoice(student.ID)
+	snapshot.Link, _ = s.dm.DocumentChoice(student.ID)
+	return snapshot
+}
+
+func snapshotDigest(snapshot any) string {
+	encoded, _ := json.Marshal(snapshot)
+	hash := sha256.Sum256(encoded)
+	return hex.EncodeToString(hash[:])
+}
+
+func (s *gradingSession) draftBase(student *models.Student) string {
+	document := s.documentSnapshot(student)
 	snapshot := struct {
 		Questions         []string
 		MaxGrades         []float64
@@ -33,13 +50,11 @@ func (s *gradingSession) draftBase(student *models.Student) string {
 		QuestionNotes     map[string]string `json:",omitempty"`
 	}{
 		Questions: s.dm.Questions, MaxGrades: s.dm.MaxGrades, Grades: student.Grades,
-		Comments: student.Description, PDF: filepath.Base(student.PDFPath),
-		Absent: student.NotSubmitted, Submitted: student.IsSubmitted, Size: size,
-		Modified: modified, Link: link, QuestionNotes: student.QuestionNotes,
+		Comments: student.Description, PDF: document.PDF,
+		Absent: student.NotSubmitted, Submitted: student.IsSubmitted, Size: document.Size,
+		Modified: document.Modified, Link: document.Link, QuestionNotes: student.QuestionNotes,
 	}
-	encoded, _ := json.Marshal(snapshot)
-	hash := sha256.Sum256(encoded)
-	return hex.EncodeToString(hash[:])
+	return snapshotDigest(snapshot)
 }
 
 func (s *gradingSession) readDraft(student *models.Student) (*manager.Draft, error) {

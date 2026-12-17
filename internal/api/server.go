@@ -116,7 +116,7 @@ func (s *Server) scoped(handler func(*gradingSession, *gin.Context)) gin.Handler
 				return
 			}
 			if c.GetHeader("If-Match") != rev {
-				c.JSON(409, gin.H{"error": "Record changed. Compare with a fresh tab before retrying."})
+				c.JSON(409, gin.H{"code": "record_changed", "error": "Record changed. Review the saved grades before retrying."})
 				return
 			}
 		}
@@ -171,6 +171,7 @@ func (s *gradingSession) handleGetStudent(c *gin.Context) {
 	data := gin.H{
 		"draft": draft, "draft_base": s.draftBase(st),
 		"grades": st.Grades, "revision": s.revisions[id],
+		"document_revision": snapshotDigest(s.documentSnapshot(st)),
 		"has_pdf":           st.HasPDF,
 		"history_available": s.dm.HasGradeHistory(),
 		"description":       st.Description,
@@ -194,13 +195,18 @@ func (s *gradingSession) handleSubmit(c *gin.Context) {
 		return
 	}
 	var body struct {
-		Grades        map[string]any    `json:"grades"`
-		QuestionNotes map[string]string `json:"question_notes"`
-		Comments      *string           `json:"comments"`
-		NotSubmitted  *bool             `json:"not_submitted"`
-		Reason        string            `json:"reason"`
+		Grades           map[string]any    `json:"grades"`
+		QuestionNotes    map[string]string `json:"question_notes"`
+		Comments         *string           `json:"comments"`
+		NotSubmitted     *bool             `json:"not_submitted"`
+		DocumentRevision string            `json:"document_revision"`
+		Reason           string            `json:"reason"`
 	}
 	if !decodeChange(c, &body) {
+		return
+	}
+	if body.DocumentRevision != "" && body.DocumentRevision != snapshotDigest(s.documentSnapshot(student)) {
+		c.JSON(409, gin.H{"code": "document_changed", "error": "The PDF changed while you were grading."})
 		return
 	}
 	if len(body.Reason) > 500 {
