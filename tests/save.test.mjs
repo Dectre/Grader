@@ -101,3 +101,13 @@ test('absence which would erase saved scores requires a grouped choice', () => {
     assert.equal(review.result.not_submitted, true);
     assert.equal(review.result.grades.Q1, '');
 });
+
+test('question titles that match inherited keys still have blank notes when absent', () => {
+    const { reviewGrades } = grader();
+    const base = { grades: { toString: 1 }, description: '', not_submitted: false, question_notes: { Q2: 'original' } };
+    const draft = { grades: { toString: 1 }, comments: '', not_submitted: false, question_notes: { toString: 'mine' } };
+    const latest = { grades: { toString: 1 }, description: '', not_submitted: false, question_notes: null };
+    const review = reviewGrades(['toString'], base, draft, latest);
+    assert.equal(review.rows[0].disputed, false);
+    assert.equal(review.result.question_notes.toString, 'mine');
+});

@@ -1217,9 +1217,12 @@
                         value => { result.grades[q] = value; });
                 }
             }
+            function note(record, question, fallback = '') {
+                return Object.hasOwn(record.question_notes ?? {}, question) ? record.question_notes[question] : fallback;
+            }
             for (const q of questions) {
-                const before = base.question_notes?.[q] ?? '';
-                compare(q + ' note', before, draft.question_notes?.[q] ?? before, saved.question_notes?.[q] ?? '',
+                const before = note(base, q);
+                compare(q + ' note', before, note(draft, q, before), note(saved, q),
                     value => { result.question_notes[q] = value; });
             }
             compare('General note', base.description, draft.comments, saved.description,
